@@ -131,8 +131,12 @@ class Claude:
         pts = self.dec_points or regular
         extra = [x for x in pts if all(abs(x - r) > 1e-6 for r in regular)]
         txt = f"{len(pts)} decision points (every {int(self.cadence*100)}% of the budget"
-        if extra:
-            txt += ", plus an extra early point at " + ", ".join(f"{x*100:g}%" for x in extra) + " of the budget, right after warmup"
+        early = [x for x in extra if x < 0.5]
+        late = [x for x in extra if x >= 0.5]
+        if early:
+            txt += ", plus an extra early point at " + ", ".join(f"{x*100:g}%" for x in early) + " of the budget, right after warmup"
+        if late:
+            txt += ", plus a late finalization point at " + ", ".join(f"{x*100:g}%" for x in late) + " of the budget"
         return txt + ")"
 
     def _lr_prior_text(self):
@@ -159,7 +163,27 @@ class Claude:
             "at the token cost stated in the EVIDENCE TOOLS section; remember short probes measure only the next few hundred steps."
         )
 
+    def _final_review_text(self, fr):
+        return (
+            "FINALIZATION DECISION (this is your LAST decision point; it is the last chance to change the outcome).\n"
+            f"About {fr['remaining_main_steps']} optimizer steps ({fr['remaining_tokens']:,} tokens, {100*(1-fr['progress']):.1f}% of the budget) remain. "
+            "Branch probes are no longer available (insufficient budget). The following forward-only evaluations were run for free "
+            "just now on the decision validation split (no training tokens):\n" + json.dumps(fr) + "\n"
+            "How to read them: val_current_weights = the weights right now. val_ema_weights = the EMA weights (beta 0.98 every 5 steps, "
+            "~250-step horizon). avg_current_with_prev_k_snapshots = current weights averaged with the k decision snapshots before this one; "
+            "set_final_weights {\"mode\":\"avg_last_k\",\"k\":k} would score the END-of-budget weights averaged with the k most recent "
+            "snapshots (the most recent being the one taken now). Training continues for the remaining steps whatever you choose, so the "
+            "end-of-budget weights will differ from the current ones; weigh how much the remaining anneal is still expected to improve them.\n"
+            "Levers available now:\n"
+            "  - set_final_weights (mode last / ema / avg_last_k) selects WHICH weights are scored at the end of the budget.\n"
+            "  - start_decay with at_fraction \"now\" re-anchors the remaining anneal: it decays from the CURRENT LR over the remaining "
+            "steps to min_lr_ratio x current LR (min_lr_ratio may be 0), with the shape you choose.\n"
+            "  - \"continue\" (an empty ops list) is a valid choice if you judge that neither helps."
+        )
+
     def _prompt(self, rep, tool_results=None):
+        rep = dict(rep)
+        fr = rep.pop("final_review", None)
         parts = [
             "You are the optimization controller for a running GPT-style language-model pretraining job. You make the in-training "
             "decisions a careful practitioner would make. Objective: the LOWEST POSSIBLE held-out loss at the END of a fixed token "
@@ -174,6 +198,8 @@ class Claude:
             "32K-tokens/step budget and may be miscalibrated (LR, decay timing/length, weight decay, final-weight choice). Leaving it unchanged is itself a decision with consequences; so is changing it. Choose whatever you "
             "expect to give the lowest final loss. You may change things at any decision point, and you can revisit later.",
             ACTIONS_DOC,
+            "Separate, independently motivated changes may be issued at separate decision points, so that the effect of each can be "
+            "attributed in the validation history; combining several ops in one decision is also allowed.",
         ]
         if self.tools_on and tool_results is None:
             parts.append(TOOLS_DOC)
@@ -186,6 +212,8 @@ class Claude:
             parts.append("YOUR MEMORY (your own previous decisions in THIS run, with hypotheses and evidence; check whether your "
                          "hypotheses were borne out):\n" + json.dumps(self.memory[-12:], indent=0))
         parts.append("CURRENT TRAINING STATE (validation split only):\n" + json.dumps(rep))
+        if fr is not None:
+            parts.append(self._final_review_text(fr))
         if tool_results is not None:
             parts.append("RESULTS OF THE TOOLS YOU REQUESTED AT THIS DECISION POINT:\n" + json.dumps(tool_results) +
                          "\nNow commit to an action (no more tools at this decision point).")
@@ -234,6 +262,8 @@ class Claude:
                     continue
                 tools_used.append(name)
             rep2 = tr.report(rep["main_step"]); rep2["arch"] = tr.arch
+            if "final_review" in rep:
+                rep2["final_review"] = rep["final_review"]
             js2, tok2, wt2 = self._call(self._prompt(rep2, tool_results))
             tok += tok2
             if js2 is not None:

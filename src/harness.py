@@ -210,6 +210,46 @@ class Trainer:
             return None
         return round(self.eval_weights(sd=self.avg_state(k)), 4)
 
+    def eval_avg_prev(self, k):
+        """Val loss of the average of the current weights and the k snapshots BEFORE the one just taken at this
+        decision. This mirrors what set_final_weights avg_last_k=k would score at the end of budget (end weights
+        averaged with the k most recent decision snapshots). Forward-only; no training tokens."""
+        prev = self.snapshots[:-1]
+        if len(prev) < k:
+            return None
+        cur = self.model.state_dict()
+        out = {}
+        for name, v in cur.items():
+            acc = v.detach().float().clone()
+            for s in prev[-k:]:
+                acc += s["model"][name].to(v.device).float()
+            out[name] = (acc / (k + 1)).to(v.dtype)
+        return round(self.eval_weights(sd=out), 4)
+
+    def final_review_evidence(self, v_cur):
+        """Pre-computed, forward-only end-of-run evidence for the last (finalization) decision."""
+        tools = []
+        ema = self.tool_ema_eval()
+        if ema is not None:
+            tools.append("ema_eval")
+        avg = {}
+        for k in (1, 2):
+            r = self.eval_avg_prev(k)
+            if r is not None:
+                avg[f"avg_current_with_prev_{k}_snapshots"] = r
+        if avg:
+            tools.append("avg_eval")
+        rec = self.rec
+        planned_floor = rec["peak_lr"] * rec.get("min_lr_ratio", 0.0)
+        ev = dict(progress=round(self.p, 4), remaining_tokens=BUDGET - self.tokens_total,
+                  remaining_main_steps=(BUDGET - self.tokens_total) // (TOK_PER_STEP * self.accum()),
+                  current_lr=float(f"{self.hist[-1]['lr']:.4g}"), planned_lr_at_end_of_budget=float(f"{planned_floor:.4g}"),
+                  current_recipe=dict(rec), final_weights_mode_now=dict(self.final_mode),
+                  val_current_weights=round(v_cur, 4), val_ema_weights=ema,
+                  snapshot_decisions=[dict(decision=s["decision"], progress=round(s["tokens_total"] / BUDGET, 4), val=s["val"]) for s in self.snapshots[:-1][-2:]],
+                  **avg)
+        return ev, tools
+
     def tool_branch_probe(self, configs, steps):
         """Branch from the current state, train `steps` steps per config on the upcoming main-trajectory
         data, report val loss. Probe tokens count against the run budget."""
@@ -363,12 +403,17 @@ def run(args, controller):
             tr.snapshot(di)
             rep = tr.report(last_dec_step)
             td = time.time()
+            pre_tools = []
+            if args.final_review and di == len(dec_points) - 1:
+                # flag-gated finalization decision: free forward-only evidence, computed before the agent is called
+                rep["final_review"], pre_tools = tr.final_review_evidence(v)
             out = controller.decide(di, rep, tr)
+            out["tools_used"] = pre_tools + [t for t in out.get("tools_used", []) if t not in pre_tools]
             ops = out["ops"]
             tr.rec = apply_ops(tr.rec, ops, tr)
             entry = dict(decision_index=di, tokens_seen=tr.tokens_total, progress=round(tr.p, 4), val_loss=round(v, 4),
                          action=out["action"], action_args={"ops": ops} if ops else {}, tools_used=out.get("tools_used", []),
-                         tool_results=out.get("tool_results"), agent_backend=controller.backend, model=getattr(controller, "model", None),
+                         tool_results=out.get("tool_results"), final_review=rep.get("final_review"), agent_backend=controller.backend, model=getattr(controller, "model", None),
                          agent_tokens=out.get("agent_tokens", 0), wall_clock_s=round(time.time() - td, 1),
                          rationale=out.get("rationale", ""), hypothesis=out.get("hypothesis", ""), recipe_after=dict(tr.rec))
             log.append(entry)
@@ -408,6 +453,8 @@ def main():
     ap.add_argument("--extra_decision_fracs", default="", help="comma-separated extra decision fractions (agent arms only; default none)")
     ap.add_argument("--variant", default="full", help="agent design variant")
     ap.add_argument("--lr_prior", action="store_true", help="add the LR prior-evidence block to the Claude agent prompt (agent only)")
+    ap.add_argument("--final_review", action="store_true",
+                    help="at the LAST decision point, pre-compute EMA/averaging evals and show a finalization block (agent only)")
     ap.add_argument("--model", default="claude-sonnet-5-5")
     ap.add_argument("--budget_steps", type=int, default=None)
     ap.add_argument("--out_dir", default="results")

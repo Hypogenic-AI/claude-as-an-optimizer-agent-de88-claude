@@ -1,5 +1,5 @@
 #!/bin/bash
-# Rerun of the 3 primary claude_agent seeds with the agent-only early (3%) decision point and LR prior-evidence block.
+# Rerun of the 3 primary claude_agent seeds: 3% early decision + LR prior block + 97% finalization decision (--final_review).
 # Time limit raised to 70 min: A100 agent runs took ~42 min before; the extra decision/probes add a few minutes.
 #SBATCH --partition=general
 #SBATCH --gres=gpu:1

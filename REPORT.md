@@ -6,7 +6,16 @@
 > design and protocol, and reports behaviour from the decision logs. The only loss numbers here are **validation-split**
 > statistics the harness logged (`results/analysis.json`); held-out test results come only from the scorer and are authoritative.
 
-> **Iteration 2 (this version).** The three primary `claude_agent` seeds were rerun with two agent-only changes. First, an
+> **Iteration 3 (this version).** The three primary `claude_agent` seeds were rerun again (Slurm array 2343539) with one
+> agent-only change on top of iteration 2. A late **finalization decision at 97%** of the budget was added
+> (`--extra_decision_fracs 0.03,0.97`, 11 decisions per seed). At that decision only, `--final_review` makes the harness
+> pre-compute free, forward-only evaluations: the current weights, the EMA weights, and averages with the previous 1 and 2
+> snapshots. The prompt then shows a "FINALIZATION DECISION" block with these evaluations. One neutral sentence about issuing
+> separate changes at separate decisions was also added to the prompt. The `--lr_prior` block, the 3% decision and the 10%
+> cadence are unchanged. The iteration-2 agent artifacts are in `results/archive_iter2_agent/`. All non-agent checkpoints
+> have identical md5 sums before and after (`ckpt_md5_nonagent_{before,after}.txt`). See Sections 5.0 and 8.
+>
+> **Iteration 2.** The three primary `claude_agent` seeds were rerun with two agent-only changes. First, an
 > extra decision at 3% of the budget, right after warmup (`--extra_decision_fracs 0.03`), giving 10 decisions per seed.
 > Second, a "PRIOR EVIDENCE (not from this run)" block about the peak LR in the prompt (`--lr_prior`). All other arms and
 > their checkpoints are byte-for-byte unchanged; their md5 sums were checked before and after. The iteration-1 agent
@@ -128,7 +137,39 @@ agent tokens and wall time), and `figures/curves_seed0.png` (training-loss and a
 
 Agent behaviour (qualitative, from `results/decisions/`): see Section 5.1.
 
-### 5.1 Agent behaviour, iteration 2 (current primary `claude_agent`, 3 seeds × 10 decisions)
+### 5.0 Iteration 3 (current primary `claude_agent`, 3 seeds × 11 decisions, job 2343539)
+All 3 tasks COMPLETED on A100-80GB GPUs (47–49 min each). Every run processed exactly 300,023,808 tokens, including
+seed 1's probe. Every decision line has `agent_backend: "claude_cli"`, and there were no CLI errors.
+
+| seed | non-default decisions (progress → action) |
+|---|---|
+| 0 | 3% `set_lr` 1.0e-3; 20% `start_decay` at 60% (linear, floor 0.02); 97% `set_final_weights` ema |
+| 1 | 5.6% `start_decay` at 60% (linear, floor 0.05), after `branch_probe` {} vs 1.2e-3 (2 × 120 steps, 7.9M tokens; validation favoured the control, 6.061 vs 6.171), so the **peak LR stayed at 6e-4**; 90% `start_decay` "now" (linear, to 0); 97% `set_final_weights` ema |
+| 2 | 3% `set_lr` 1.2e-3; 40% `start_decay` at 60% (linear, floor 0); 97% `set_final_weights` ema |
+
+- **Non-default decisions: 9 of 33 (0.27)**, up from 5/30 in iteration 2. There were no compound actions; each change was a separate decision.
+- **At the finalization decision, every seed chose EMA and left the schedule unchanged.** The pre-computed evidence (decision
+  validation split) favoured EMA over the current weights by 0.007–0.011 on every seed. Averages with older snapshots
+  were worse on every seed. The agents' rationales said that re-anchoring the last 3% of the anneal would change little,
+  because the LR was already about 5–9e-5 and decaying to ≤ 0.02 × peak. On the larger final validation set (524K tokens),
+  the EMA weights scored versus the last weights were −0.0007 (s0), +0.0001 (s1) and −0.0003 (s2). So the EMA choice is
+  roughly neutral at the end of the run, not a real gain.
+- **The early LR choice was resampled.** Seed 1 probed, saw the control win at a short horizon, and kept 6e-4. This is the
+  risk the proposal anticipated.
+
+Validation-split paired comparison (`results/analysis.json`; n = 3; other − agent, > 0 means the agent is lower; not the held-out test):
+
+| comparison | s0, s1, s2 | mean | 95% t-CI | p |
+|---|---|---|---|---|
+| vs frozen | +0.0365, +0.0112, +0.0389 | +0.0289 | [−0.009, +0.067] | 0.08 |
+| vs static `adamw_wsd_lr1.5e-3` | +0.0075, −0.0086, +0.0193 | +0.0061 | [−0.029, +0.041] | 0.53 |
+
+Seeds 0 and 2 (peak LR ≥ 1e-3, linear decay from 60%) are better than in iteration 2. Seed 1 (peak LR kept at 6e-4) is
+behind the static arm. The mean validation gain over the static arm went up (+0.0033 → +0.0061), but the spread across
+seeds is much wider. The held-out test scores from the external scorer are authoritative. This rerun is the pre-declared
+primary configuration: no seeds were mixed across iterations and no seed was selected by validation.
+
+### 5.1 Agent behaviour, iteration 2 (archived in `results/archive_iter2_agent/`, 3 seeds × 10 decisions)
 - **It changed the peak LR at the 3% decision on every seed.** Seed 0 set 1.0e-3, seed 1 set 1.1e-3, and seed 2 set
   1.0e-3. Iteration 1 never changed the LR.
 - **Seed 2 probed first.** It ran `branch_probe` with {} versus `peak_lr` 1.2e-3, 2 × 150 steps (9.8M tokens, charged to
@@ -220,6 +261,12 @@ the held-out test is for the scorer to decide.
 - **Session time.** The 300M-token runs (about 46 min each) pushed the session past its 60-min limit.
 
 ## 8. Conclusions and next steps
+**Iteration 3.** Adding a real late finalization decision, with pre-computed end-of-run evidence, made the agent act at
+the end on every seed (EMA final weights, 3/3). Changes were issued as separate decisions, and the non-default fraction rose
+to 9/33. On the larger final validation set, the EMA choice itself is roughly neutral (within ±0.0007). Validation loss is
+driven by the early peak-LR choice, which the agent made differently on seed 1 after a short probe. Next: give the probe a
+horizon-matched comparison, or let the agent revisit the LR at 10%, to reduce this seed-to-seed variance.
+
 **Iteration 2.** With one decision right after warmup and an honest LR prior, the agent raised the transferred peak LR
 on every seed (to about 1e-3) and kept its earlier, longer decay. On the validation split it is now lower than the static
 WSD recipe on 3/3 seeds (mean +0.0033, CI includes 0) and lower than the frozen arm on 3/3 seeds (mean +0.026).

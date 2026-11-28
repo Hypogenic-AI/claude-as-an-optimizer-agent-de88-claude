@@ -11,11 +11,11 @@
   },
   "claude_agent": {
    "n": 3,
-   "mean": 3.8806399999999996,
+   "mean": 3.8779133333333333,
    "per_seed": {
-    "0": 3.87778,
-    "1": 3.87919,
-    "2": 3.88495
+    "0": 3.87186,
+    "1": 3.89172,
+    "2": 3.87016
    }
   },
   "claude_c05": {
@@ -56,16 +56,16 @@
     1,
     2
    ],
-   "gain_mean": 0.0033366666666666176,
+   "gain_mean": 0.006063333333333383,
    "ci95": [
-    -0.0005568840678092722,
-    0.007230217401142507
+    -0.028623283247137313,
+    0.04074994991380408
    ],
-   "p_ttest": 0.06631868007887536,
+   "p_ttest": 0.5304471617793087,
    "per_seed": [
-    0.0015499999999999403,
-    0.0039799999999998725,
-    0.0044800000000000395
+    0.007470000000000088,
+    -0.008550000000000058,
+    0.01927000000000012
    ]
   },
   "frozen": {
@@ -74,25 +74,26 @@
     1,
     2
    ],
-   "gain_mean": 0.026129999999999914,
+   "gain_mean": 0.02885666666666668,
    "ci95": [
-    0.01648169099444551,
-    0.035778309005554315
+    -0.009281573476968275,
+    0.06699490681030164
    ],
-   "p_ttest": 0.0072842603260027785,
+   "p_ttest": 0.08280280154496159,
    "per_seed": [
-    0.030609999999999804,
-    0.023709999999999898,
-    0.024070000000000036
+    0.03652999999999995,
+    0.011179999999999968,
+    0.03886000000000012
    ]
   }
  },
  "decisions": {
   "claude_agent_s0": {
-   "n": 10,
-   "nondefault": 2,
+   "n": 11,
+   "nondefault": 3,
    "actions": [
     "set_lr",
+    "continue",
     "start_decay",
     "continue",
     "continue",
@@ -101,19 +102,49 @@
     "continue",
     "continue",
     "continue",
-    "continue"
+    "set_final_weights"
    ],
-   "tool_counts": {},
-   "decisions_with_any_tool": 0,
-   "agent_tokens": 273824,
-   "agent_wall_s": 60.2,
+   "tool_counts": {
+    "ema_eval": 1,
+    "avg_eval": 1
+   },
+   "decisions_with_any_tool": 1,
+   "agent_tokens": 307071,
+   "agent_wall_s": 71.8,
    "budget_ratio": 1.0
   },
   "claude_agent_s1": {
-   "n": 10,
-   "nondefault": 2,
+   "n": 11,
+   "nondefault": 3,
+   "actions": [
+    "start_decay",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "start_decay",
+    "set_final_weights"
+   ],
+   "tool_counts": {
+    "branch_probe": 1,
+    "ema_eval": 1,
+    "avg_eval": 1
+   },
+   "decisions_with_any_tool": 2,
+   "agent_tokens": 334971,
+   "agent_wall_s": 172.1,
+   "budget_ratio": 1.0
+  },
+  "claude_agent_s2": {
+   "n": 11,
+   "nondefault": 3,
    "actions": [
     "set_lr",
+    "continue",
     "continue",
     "continue",
     "start_decay",
@@ -122,35 +153,15 @@
     "continue",
     "continue",
     "continue",
-    "continue"
-   ],
-   "tool_counts": {},
-   "decisions_with_any_tool": 0,
-   "agent_tokens": 280373,
-   "agent_wall_s": 60.1,
-   "budget_ratio": 1.0
-  },
-  "claude_agent_s2": {
-   "n": 10,
-   "nondefault": 1,
-   "actions": [
-    "compound",
-    "continue",
-    "continue",
-    "continue",
-    "continue",
-    "continue",
-    "continue",
-    "continue",
-    "continue",
-    "continue"
+    "set_final_weights"
    ],
    "tool_counts": {
-    "branch_probe": 1
+    "ema_eval": 1,
+    "avg_eval": 1
    },
    "decisions_with_any_tool": 1,
-   "agent_tokens": 306353,
-   "agent_wall_s": 137.9,
+   "agent_tokens": 304708,
+   "agent_wall_s": 70.7,
    "budget_ratio": 1.0
   },
   "claude_c05_s0": {

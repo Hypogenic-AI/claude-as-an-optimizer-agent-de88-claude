@@ -81,3 +81,22 @@ Change (agent arm only; frozen/static/rule/random/claude_c05 runs and checkpoint
    No action is hard-coded.
 3. Rerun only claude_agent seeds 0-2 at the same 300,023,808-token budget; previous agent artifacts are archived in
    `results/archive_prev_agent/` for the before/after comparison.
+
+## Iteration 3 design note (agent-only rerun, Slurm array 2343539)
+Diagnosis from iteration 2 logs: every seed acted only early (3% LR change, 10-30% decay move; seed 2 merged both into one
+compound) and then said "continue" at every later decision, including 90%, where the free final-weights choice of iteration 1
+was no longer used (5/30 = 0.167 non-default). All seeds kept the decay floor at 0.02.
+Change (primary agent arm only; all other runs and checkpoints untouched, md5-checked):
+1. `--extra_decision_fracs 0.03,0.97`: an extra late decision at 97% of the budget (11 decisions/seed, contiguous indices).
+2. `--final_review` (harness, default off): at the LAST decision, before the agent is called, the harness runs free,
+   forward-only evals on the decision val split: current weights, EMA weights, and current weights averaged with the previous
+   k = 1, 2 decision snapshots (`eval_avg_prev`). It excludes the snapshot just taken at 97% because it equals the current weights;
+   this mirrors what `avg_last_k` scores at the end. It also reports the remaining tokens/steps, the current LR and the planned end LR. These are
+   attached to the state (`final_review`), logged in the decision line, and counted in `tools_used` (`ema_eval`, `avg_eval`)
+   only when actually computed. No training tokens are used.
+3. Prompt (controller): a "FINALIZATION DECISION" block shown only at that decision. It lists the evals side by side,
+   explains that `set_final_weights` selects the scored weights, that `start_decay` "now" re-anchors the last ~3% of the anneal
+   to `min_lr_ratio` x current LR (0 allowed), and that "continue" is valid. One neutral sentence was added to the general
+   prompt: separate, independently motivated changes may be issued at separate decisions for attribution; compounds remain allowed.
+   The `--lr_prior` block, the 3% decision and the 10% cadence are unchanged. No action is hard-coded.
+4. Iteration-2 agent artifacts are archived in `results/archive_iter2_agent/`.

@@ -14,6 +14,8 @@ the limitations.
 - 12 runs × 300M tokens, one GPU each, in a Slurm array (`scripts/run_array.sbatch`, run list in `scripts/runs_300M.txt`).
 - Decision logs with action, tools, agent tokens, wall time and rationale: `results/decisions/*.jsonl`. Raw CLI replies: `results/agent_raw/`.
 - Validation-split paired statistics and tool-usage counts: `results/analysis.json`. Manifest for the scorer: `results/final_runs.json`.
+- Iteration 3: the 3 primary `claude_agent` seeds were rerun again (Slurm array 2343539) with an added 97% finalization
+  decision (`--extra_decision_fracs 0.03,0.97 --final_review`); iteration-2 agent artifacts are in `results/archive_iter2_agent/`.
 - Iteration 2: the 3 primary `claude_agent` seeds were rerun (Slurm array 2343499, `scripts/run_agent_rerun.sbatch`,
   run list `scripts/runs_agent_rerun.txt`) with an extra agent-only decision at 3% (`--extra_decision_fracs 0.03`) and an LR
   prior-evidence block in the prompt (`--lr_prior`). The other arms are unchanged; the previous agent artifacts are in `results/archive_prev_agent/`.
