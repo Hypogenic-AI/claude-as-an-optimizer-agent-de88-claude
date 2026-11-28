@@ -1,0 +1,21 @@
+=== LLM agent automated machine learning research optimizing language model training
+{
+  "error": "httpx not installed. Install with: uv add --project . httpx",
+  "fallback": true
+}
+
+Results saved to: paper_search_results/LLM_agent_automated_machine_learning_research_optimizing_language_model_training_20261128_041037.jsonl
+=== learning rate schedule hyperparameter tuning for GPT-2 pretraining speedrun
+{
+  "error": "httpx not installed. Install with: uv add --project . httpx",
+  "fallback": true
+}
+
+Results saved to: paper_search_results/learning_rate_schedule_hyperparameter_tuning_for_GPT-2_pretraining_speedrun_20261128_041037.jsonl
+=== online hyperparameter adaptation during neural network training population based training
+{
+  "error": "httpx not installed. Install with: uv add --project . httpx",
+  "fallback": true
+}
+
+Results saved to: paper_search_results/online_hyperparameter_adaptation_during_neural_network_training_population_based_20261128_041037.jsonl

@@ -1,0 +1,74 @@
+[
+ {
+  "name": "adamw_wsd_lr0.0006_gpt2_small_s0",
+  "args": "--arm adamw_wsd_lr0.0006 --arm_type static --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.6, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}'"
+ },
+ {
+  "name": "adamw_cosine_lr0.0006_gpt2_small_s0",
+  "args": "--arm adamw_cosine_lr0.0006 --arm_type static --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.05, \"decay_shape\": \"cosine\", \"min_lr_ratio\": 0.1}'"
+ },
+ {
+  "name": "adamw_wsd_lr0.0003_gpt2_small_s0",
+  "args": "--arm adamw_wsd_lr0.0003 --arm_type static --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.0003, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.6, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}'"
+ },
+ {
+  "name": "adamw_cosine_lr0.0003_gpt2_small_s0",
+  "args": "--arm adamw_cosine_lr0.0003 --arm_type static --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.0003, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.05, \"decay_shape\": \"cosine\", \"min_lr_ratio\": 0.1}'"
+ },
+ {
+  "name": "f2_wsd_s1",
+  "followup": "wsd",
+  "seed": 1,
+  "arch": "gpt2_small",
+  "lrs": [
+   0.0003,
+   0.0006,
+   0.0015,
+   0.003,
+   0.006
+  ]
+ },
+ {
+  "name": "f2_wsd_s2",
+  "followup": "wsd",
+  "seed": 2,
+  "arch": "gpt2_small",
+  "lrs": [
+   0.0003,
+   0.0006,
+   0.0015,
+   0.003,
+   0.006
+  ]
+ },
+ {
+  "name": "f2_cosine_s1",
+  "followup": "cosine",
+  "seed": 1,
+  "arch": "gpt2_small",
+  "lrs": [
+   0.0003,
+   0.0006,
+   0.0015,
+   0.003,
+   0.006
+  ]
+ },
+ {
+  "name": "f2_cosine_s2",
+  "followup": "cosine",
+  "seed": 2,
+  "arch": "gpt2_small",
+  "lrs": [
+   0.0003,
+   0.0006,
+   0.0015,
+   0.003,
+   0.006
+  ]
+ },
+ {
+  "name": "frozen_llama_small_s0",
+  "args": "--arm frozen --arm_type frozen --arch llama_small --seed 0 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller frozen --cadence 0.1"
+ }
+]

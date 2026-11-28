@@ -1,0 +1,222 @@
+[
+ {
+  "name": "pilot_lr0.0006",
+  "args": "--arm pilot_lr0.0006 --arm_type other --seed 100 --budget_steps 100 --out_dir results/pilot --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.6, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}'"
+ },
+ {
+  "name": "pilot_lr0.0015",
+  "args": "--arm pilot_lr0.0015 --arm_type other --seed 100 --budget_steps 100 --out_dir results/pilot --recipe '{\"peak_lr\": 0.0015, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.6, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}'"
+ },
+ {
+  "name": "pilot_lr0.003",
+  "args": "--arm pilot_lr0.003 --arm_type other --seed 100 --budget_steps 100 --out_dir results/pilot --recipe '{\"peak_lr\": 0.003, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.6, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}'"
+ },
+ {
+  "name": "pilot_lr0.006",
+  "args": "--arm pilot_lr0.006 --arm_type other --seed 100 --budget_steps 100 --out_dir results/pilot --recipe '{\"peak_lr\": 0.006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.6, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}'"
+ },
+ {
+  "name": "claude_agent_gpt2_small_s0",
+  "args": "--arm claude_agent --arm_type agent --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller claude --cadence 0.1 --variant full"
+ },
+ {
+  "name": "claude_agent_gpt2_small_s1",
+  "args": "--arm claude_agent --arm_type agent --arch gpt2_small --seed 1 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller claude --cadence 0.1 --variant full"
+ },
+ {
+  "name": "claude_agent_gpt2_small_s2",
+  "args": "--arm claude_agent --arm_type agent --arch gpt2_small --seed 2 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller claude --cadence 0.1 --variant full"
+ },
+ {
+  "name": "frozen_gpt2_small_s0",
+  "args": "--arm frozen --arm_type frozen --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller frozen --cadence 0.1"
+ },
+ {
+  "name": "frozen_gpt2_small_s1",
+  "args": "--arm frozen --arm_type frozen --arch gpt2_small --seed 1 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller frozen --cadence 0.1"
+ },
+ {
+  "name": "frozen_gpt2_small_s2",
+  "args": "--arm frozen --arm_type frozen --arch gpt2_small --seed 2 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller frozen --cadence 0.1"
+ },
+ {
+  "name": "adamw_wsd_lr0.0015_gpt2_small_s0",
+  "args": "--arm adamw_wsd_lr0.0015 --arm_type static --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.0015, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.6, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' "
+ },
+ {
+  "name": "adamw_cosine_lr0.0015_gpt2_small_s0",
+  "args": "--arm adamw_cosine_lr0.0015 --arm_type static --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.0015, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.05, \"decay_shape\": \"cosine\", \"min_lr_ratio\": 0.1}' "
+ },
+ {
+  "name": "adamw_wsd_lr0.003_gpt2_small_s0",
+  "args": "--arm adamw_wsd_lr0.003 --arm_type static --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.003, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.6, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' "
+ },
+ {
+  "name": "adamw_cosine_lr0.003_gpt2_small_s0",
+  "args": "--arm adamw_cosine_lr0.003 --arm_type static --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.003, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.05, \"decay_shape\": \"cosine\", \"min_lr_ratio\": 0.1}' "
+ },
+ {
+  "name": "adamw_wsd_lr0.006_gpt2_small_s0",
+  "args": "--arm adamw_wsd_lr0.006 --arm_type static --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.6, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' "
+ },
+ {
+  "name": "adamw_cosine_lr0.006_gpt2_small_s0",
+  "args": "--arm adamw_cosine_lr0.006 --arm_type static --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.05, \"decay_shape\": \"cosine\", \"min_lr_ratio\": 0.1}' "
+ },
+ {
+  "name": "claude_c05_gpt2_small_s0",
+  "args": "--arm claude_c05 --arm_type agent --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller claude --cadence 0.05 --variant full"
+ },
+ {
+  "name": "claude_c05_gpt2_small_s1",
+  "args": "--arm claude_c05 --arm_type agent --arch gpt2_small --seed 1 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller claude --cadence 0.05 --variant full"
+ },
+ {
+  "name": "claude_c05_gpt2_small_s2",
+  "args": "--arm claude_c05 --arm_type agent --arch gpt2_small --seed 2 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller claude --cadence 0.05 --variant full"
+ },
+ {
+  "name": "claude_notools_gpt2_small_s0",
+  "args": "--arm claude_notools --arm_type agent --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller claude --cadence 0.1 --variant notools"
+ },
+ {
+  "name": "claude_notools_gpt2_small_s1",
+  "args": "--arm claude_notools --arm_type agent --arch gpt2_small --seed 1 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller claude --cadence 0.1 --variant notools"
+ },
+ {
+  "name": "claude_notools_gpt2_small_s2",
+  "args": "--arm claude_notools --arm_type agent --arch gpt2_small --seed 2 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller claude --cadence 0.1 --variant notools"
+ },
+ {
+  "name": "followup_wsd_s1",
+  "followup": "wsd",
+  "seed": 1,
+  "arch": "gpt2_small",
+  "lrs": [
+   0.0015,
+   0.003,
+   0.006
+  ]
+ },
+ {
+  "name": "followup_wsd_s2",
+  "followup": "wsd",
+  "seed": 2,
+  "arch": "gpt2_small",
+  "lrs": [
+   0.0015,
+   0.003,
+   0.006
+  ]
+ },
+ {
+  "name": "followup_cosine_s1",
+  "followup": "cosine",
+  "seed": 1,
+  "arch": "gpt2_small",
+  "lrs": [
+   0.0015,
+   0.003,
+   0.006
+  ]
+ },
+ {
+  "name": "followup_cosine_s2",
+  "followup": "cosine",
+  "seed": 2,
+  "arch": "gpt2_small",
+  "lrs": [
+   0.0015,
+   0.003,
+   0.006
+  ]
+ },
+ {
+  "name": "rule_gpt2_small_s0",
+  "args": "--arm rule --arm_type rule --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller rule --cadence 0.1"
+ },
+ {
+  "name": "random_gpt2_small_s0",
+  "args": "--arm random --arm_type random --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller random --cadence 0.1"
+ },
+ {
+  "name": "rule_gpt2_small_s1",
+  "args": "--arm rule --arm_type rule --arch gpt2_small --seed 1 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller rule --cadence 0.1"
+ },
+ {
+  "name": "random_gpt2_small_s1",
+  "args": "--arm random --arm_type random --arch gpt2_small --seed 1 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller random --cadence 0.1"
+ },
+ {
+  "name": "rule_gpt2_small_s2",
+  "args": "--arm rule --arm_type rule --arch gpt2_small --seed 2 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller rule --cadence 0.1"
+ },
+ {
+  "name": "random_gpt2_small_s2",
+  "args": "--arm random --arm_type random --arch gpt2_small --seed 2 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller random --cadence 0.1"
+ },
+ {
+  "name": "claude_stateless_gpt2_small_s0",
+  "args": "--arm claude_stateless --arm_type agent --arch gpt2_small --seed 0 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller claude --cadence 0.1 --variant stateless"
+ },
+ {
+  "name": "claude_stateless_gpt2_small_s1",
+  "args": "--arm claude_stateless --arm_type agent --arch gpt2_small --seed 1 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller claude --cadence 0.1 --variant stateless"
+ },
+ {
+  "name": "claude_stateless_gpt2_small_s2",
+  "args": "--arm claude_stateless --arm_type agent --arch gpt2_small --seed 2 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller claude --cadence 0.1 --variant stateless"
+ },
+ {
+  "name": "claude_agent_llama_small_s0",
+  "args": "--arm claude_agent --arm_type agent --arch llama_small --seed 0 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller claude --cadence 0.1 --variant full"
+ },
+ {
+  "name": "frozen_llama_small_s0",
+  "args": "--arm frozen --arm_type frozen --arch llama_small --seed 0 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller frozen --cadence 0.1"
+ },
+ {
+  "name": "claude_agent_llama_small_s1",
+  "args": "--arm claude_agent --arm_type agent --arch llama_small --seed 1 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller claude --cadence 0.1 --variant full"
+ },
+ {
+  "name": "frozen_llama_small_s1",
+  "args": "--arm frozen --arm_type frozen --arch llama_small --seed 1 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller frozen --cadence 0.1"
+ },
+ {
+  "name": "claude_agent_llama_small_s2",
+  "args": "--arm claude_agent --arm_type agent --arch llama_small --seed 2 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller claude --cadence 0.1 --variant full"
+ },
+ {
+  "name": "frozen_llama_small_s2",
+  "args": "--arm frozen --arm_type frozen --arch llama_small --seed 2 --recipe '{\"peak_lr\": 0.0006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.9, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' --controller frozen --cadence 0.1"
+ },
+ {
+  "name": "adamw_wsd_lr0.003_llama_small_s0",
+  "args": "--arm adamw_wsd_lr0.003 --arm_type static --arch llama_small --seed 0 --recipe '{\"peak_lr\": 0.003, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.6, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' "
+ },
+ {
+  "name": "adamw_wsd_lr0.006_llama_small_s0",
+  "args": "--arm adamw_wsd_lr0.006 --arm_type static --arch llama_small --seed 0 --recipe '{\"peak_lr\": 0.006, \"wd\": 0.1, \"clip\": 1.0, \"decay_start\": 0.6, \"decay_shape\": \"linear\", \"min_lr_ratio\": 0.0}' "
+ },
+ {
+  "name": "followup_wsd_llama_s1",
+  "followup": "wsd",
+  "seed": 1,
+  "arch": "llama_small",
+  "lrs": [
+   0.003,
+   0.006
+  ]
+ },
+ {
+  "name": "followup_wsd_llama_s2",
+  "followup": "wsd",
+  "seed": 2,
+  "arch": "llama_small",
+  "lrs": [
+   0.003,
+   0.006
+  ]
+ }
+]

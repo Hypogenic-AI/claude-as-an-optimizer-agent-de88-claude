@@ -1,0 +1,209 @@
+"""Controllers: frozen, rule-based, random, and the Claude Code CLI agent.
+Each returns {"action": str, "ops": [op dicts], "tools_used": [...], ...} at a decision point."""
+import json, os, random, re, subprocess, tempfile, time
+import numpy as np
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def action_name(ops):
+    if not ops:
+        return "continue"
+    return ops[0]["op"] if len(ops) == 1 else "compound"
+
+
+class Frozen:
+    backend = "frozen"
+    def decide(self, di, rep, tr):
+        return dict(action="continue", ops=[], rationale="frozen: keep planned recipe")
+
+
+class Rule:
+    """Reduce-LR-on-plateau + rollback-on-spike + fixed-point decay start + EMA finish if better."""
+    backend = "rule"
+    def __init__(self):
+        self.decayed = False
+    def decide(self, di, rep, tr):
+        vals = [v["val"] for v in rep["val_history"]]
+        ops, why = [], []
+        if len(vals) >= 2 and vals[-1] > min(vals[:-1]) + 0.03:
+            best = int(np.argmin(vals[:-1]))
+            ops += [dict(op="rollback", to_decision=best), dict(op="set_lr", lr_mult=0.5)]; why.append("spike->rollback")
+        elif len(vals) >= 2 and (vals[-2] - vals[-1]) / vals[-2] < 0.01 and rep["progress"] < 0.6:
+            ops.append(dict(op="set_lr", lr_mult=0.7)); why.append("plateau->lr*0.7")
+        if rep["progress"] >= 0.6 and not self.decayed and rep["current_recipe"]["decay_start"] > rep["progress"]:
+            ops.append(dict(op="start_decay", at_fraction="now", shape="linear", min_lr_ratio=0.0)); why.append("fixed-point decay at 60%")
+            self.decayed = True
+        if rep["progress"] >= 0.85:
+            e = tr.tool_ema_eval()
+            if e is not None and e < vals[-1]:
+                ops.append(dict(op="set_final_weights", mode="ema")); why.append("ema better")
+        return dict(action=action_name(ops), ops=ops, rationale="; ".join(why) or "no rule fired",
+                    tools_used=["ema_eval"] if rep["progress"] >= 0.85 else [])
+
+
+class Random:
+    backend = "random"
+    def __init__(self, seed):
+        self.rng = random.Random(10_000 + seed)
+    def decide(self, di, rep, tr):
+        if self.rng.random() < 0.5:
+            return dict(action="continue", ops=[], rationale="random: continue")
+        choice = self.rng.choice(["lr", "decay", "wd", "clip", "ema"])
+        op = {"lr": dict(op="set_lr", lr_mult=self.rng.choice([0.5, 0.7, 1.4, 2.0])),
+              "decay": dict(op="start_decay", at_fraction="now", shape=self.rng.choice(["linear", "cosine", "sqrt"]), min_lr_ratio=0.0),
+              "wd": dict(op="set_wd", value=self.rng.choice([0.0, 0.05, 0.1, 0.2])),
+              "clip": dict(op="set_clip", value=self.rng.choice([0.5, 1.0, 0.0])),
+              "ema": dict(op="set_final_weights", mode="ema")}[choice]
+        return dict(action=action_name([op]), ops=[op], rationale="random action")
+
+
+ACTIONS_DOC = """ACTIONS (return a list of ops; an empty list means "continue the planned recipe"; several ops = a compound action):
+  {"op":"set_lr","peak_lr":<float>} or {"op":"set_lr","lr_mult":<float>}   # changes the peak LR of the schedule (applies immediately)
+  {"op":"start_decay","at_fraction":<float in (0,1)> or "now","shape":"linear"|"cosine"|"sqrt","min_lr_ratio":<0..1>}
+        # WSD decay start as a fraction of the TOTAL token budget; "now" decays from the current LR to min at the end of budget
+  {"op":"set_wd","value":<float>}          # AdamW weight decay on matrices
+  {"op":"set_clip","value":<float>}        # grad-norm clip (0 = off)
+  {"op":"set_batch","batch_mult":1|2|4}    # gradient accumulation multiplier (tokens/step x mult; fewer optimizer steps)
+  {"op":"set_beta2","beta2":<float>}
+  {"op":"rollback","to_decision":<int>}    # restore weights+optimizer from snapshot taken at that decision (only rollback_ok ones); tokens already spent stay spent
+  {"op":"set_final_weights","mode":"last"|"ema"|"avg_last_k","k":<int>}  # which weights are scored at the end of budget (EMA ~50-step horizon; avg_last_k averages current weights with the last k decision snapshots)"""
+
+TOOLS_DOC = """EVIDENCE TOOLS (optional, used BEFORE you commit to an action; you then get the results and decide):
+  {"tool":"branch_probe","steps":<5..40>,"configs":[<config>, ...up to 3]}
+      Branches from the current weights/optimizer, trains each config for `steps` steps on the SAME upcoming data, and reports
+      validation loss. A config is a dict with any of: peak_lr, lr_mult, at_fraction/"now"+shape+min_lr_ratio, wd, clip, batch_mult, beta2
+      ({} = control: the current recipe). COST: every probe step consumes 16,384 tokens of the shared budget
+      (e.g. 2 configs x 20 steps = 0.66M tokens = 10% of budget), which shortens the remaining main run.
+      Note: short probes favour LR decreases (immediate loss drop), which is often NOT the best full-horizon choice.
+  {"tool":"ema_eval"}            # free: val loss of the EMA weights
+  {"tool":"avg_eval","k":<int>}  # free: val loss of the average of current weights and the last k snapshots"""
+
+
+class Claude:
+    backend = "claude_cli"
+
+    def __init__(self, args):
+        self.model = args.model
+        self.variant = args.variant
+        self.tools_on = self.variant not in ("notools",)
+        self.memory_on = self.variant not in ("stateless",)
+        self.pilot_on = self.variant not in ("stateless", "nopilot")
+        self.memory = []
+        self.calls_log = os.path.join(ROOT, "results/agent_raw", f"{args.arm}_{args.arch}_s{args.seed}.jsonl")
+        os.makedirs(os.path.dirname(self.calls_log), exist_ok=True)
+        if os.path.exists(self.calls_log):
+            os.remove(self.calls_log)
+        self.pilot = None
+        self.cadence = args.cadence
+        self.tmp = tempfile.mkdtemp(prefix="claude_agent_")
+
+    def _call(self, prompt):
+        t0 = time.time()
+        for attempt in range(3):
+            try:
+                r = subprocess.run(["claude", "-p", prompt, "--output-format", "json", "--model", self.model],
+                                   capture_output=True, text=True, timeout=400, cwd=self.tmp)
+                out = json.loads(r.stdout)
+                txt = out.get("result", "")
+                u = out.get("usage", {})
+                tok = sum(int(u.get(k, 0) or 0) for k in ["input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"])
+                m = re.search(r"\{.*\}", txt, re.S)
+                js = json.loads(m.group(0))
+                with open(self.calls_log, "a") as f:
+                    f.write(json.dumps(dict(prompt_chars=len(prompt), response=txt, usage=u, cost=out.get("total_cost_usd"))) + "\n")
+                return js, tok, time.time() - t0
+            except Exception as e:  # noqa
+                err = repr(e)[:300]
+                with open(self.calls_log, "a") as f:
+                    f.write(json.dumps(dict(error=err, stdout=(r.stdout[:500] if 'r' in dir() else None))) + "\n")
+                time.sleep(3)
+        return None, 0, time.time() - t0
+
+    def _prompt(self, rep, tool_results=None):
+        n_dec = int(round(1 / self.cadence)) - 1
+        parts = [
+            "You are the optimization controller for a running GPT-style language-model pretraining job. You make the in-training "
+            "decisions a careful practitioner would make. Objective: the LOWEST POSSIBLE held-out loss at the END of a fixed token "
+            "budget (every token processed counts, including probes and work discarded by rollbacks). You will be called at "
+            f"{n_dec} decision points (every {int(self.cadence*100)}% of the budget).",
+            "SETUP: model " + ("GPT-2 small (124M, LayerNorm/GELU)" if "gpt2" in rep.get("arch", "gpt2") else "Llama-style 124M (RoPE/RMSNorm/SwiGLU/QK-norm)") +
+            ", FineWeb, context 1024, 16 seqs x 1024 tokens per step, AdamW(beta1=0.9), bf16. Budget = 400 steps worth of tokens (6.55M). "
+            "Warmup is 20 steps. The schedule is warmup -> constant peak LR -> decay (from decay_start, as a fraction of total budget) to "
+            "min_lr_ratio*peak at the end of the budget.",
+            "IMPORTANT CONTEXT: the starting recipe was TRANSFERRED from a much longer run at a different budget (the standard nanoGPT GPT-2 "
+            "124M recipe for ~10B tokens: peak LR 6e-4, wd 0.1, decay only in the last 10%). It was not tuned for this 6.5M-token budget and is "
+            "likely miscalibrated. Leaving it unchanged is itself a decision with consequences; so is changing it. Choose whatever you "
+            "expect to give the lowest final loss. You may change things at any decision point, and you can revisit later.",
+            ACTIONS_DOC,
+        ]
+        if self.tools_on and tool_results is None:
+            parts.append(TOOLS_DOC)
+        if self.pilot is not None:
+            parts.append("PILOT TABLE (prior evidence, NOT from this run): complete short runs at 25% of this budget (100 steps, different seed), "
+                         "warmup 20, WSD with linear decay over the last 40% to 0. Final validation loss by peak LR:\n" + json.dumps(self.pilot))
+        if self.memory_on and self.memory:
+            parts.append("YOUR MEMORY (your own previous decisions in THIS run, with hypotheses and evidence; check whether your "
+                         "hypotheses were borne out):\n" + json.dumps(self.memory[-12:], indent=0))
+        parts.append("CURRENT TRAINING STATE (validation split only):\n" + json.dumps(rep))
+        if tool_results is not None:
+            parts.append("RESULTS OF THE TOOLS YOU REQUESTED AT THIS DECISION POINT:\n" + json.dumps(tool_results) +
+                         "\nNow commit to an action (no more tools at this decision point).")
+            fmt = '{"hypothesis": "<what you expect and why>", "ops": [ ... ], "rationale": "<short>"}'
+        elif self.tools_on:
+            fmt = ('{"hypothesis": "<what you expect and why>", "tools": [ ...tool requests, or [] ], "ops": [ ...ops; used only if tools is empty ], '
+                   '"rationale": "<short>"}')
+        else:
+            fmt = '{"hypothesis": "<what you expect and why>", "ops": [ ... ], "rationale": "<short>"}'
+        parts.append("Do not use any tools of your own environment (no file reads, no shell). Think it through, then reply with ONLY one JSON object:\n" + fmt)
+        return "\n\n".join(parts)
+
+    def load_pilot(self):
+        import glob
+        for _ in range(60):
+            fs = sorted(glob.glob(os.path.join(ROOT, "results/pilot/runs/*.json")))
+            if len(fs) >= 4:
+                tab = []
+                for f in fs:
+                    d = json.load(open(f))
+                    tab.append(dict(peak_lr=d["start_recipe"]["peak_lr"], val_loss_at_100_steps=d["val_loss"]))
+                self.pilot = sorted(tab, key=lambda r: r["peak_lr"])
+                return
+            time.sleep(5)
+
+    def decide(self, di, rep, tr):
+        if self.pilot_on and self.pilot is None:
+            self.load_pilot()
+        rep = dict(rep); rep["arch"] = tr.arch
+        js, tok, wt = self._call(self._prompt(rep))
+        tools_used, tool_results = [], None
+        if js is None:
+            self.backend_err = True
+            return dict(action="continue", ops=[], rationale="CLI failure -> continue", agent_tokens=0, agent_error=True)
+        if self.tools_on and js.get("tools"):
+            tool_results = []
+            for t in js["tools"][:3]:
+                name = t.get("tool")
+                if name == "branch_probe":
+                    tool_results.append(dict(tool=name, results=tr.tool_branch_probe(t.get("configs", [{}]), t.get("steps", 20))))
+                elif name == "ema_eval":
+                    tool_results.append(dict(tool=name, val_loss=tr.tool_ema_eval()))
+                elif name == "avg_eval":
+                    tool_results.append(dict(tool=name, k=t.get("k", 2), val_loss=tr.tool_avg_eval(t.get("k", 2))))
+                else:
+                    continue
+                tools_used.append(name)
+            rep2 = tr.report(rep["main_step"]); rep2["arch"] = tr.arch
+            js2, tok2, wt2 = self._call(self._prompt(rep2, tool_results))
+            tok += tok2
+            if js2 is not None:
+                js = js2
+        ops = [o for o in (js.get("ops") or []) if isinstance(o, dict) and "op" in o]
+        self.memory.append(dict(decision=di, progress=rep["progress"], val=rep["val_history"][-1]["val"] if rep["val_history"] else None,
+                                hypothesis=js.get("hypothesis", ""), tools=tool_results, ops=ops))
+        return dict(action=action_name(ops), ops=ops, tools_used=tools_used, tool_results=tool_results, agent_tokens=tok,
+                    hypothesis=js.get("hypothesis", ""), rationale=js.get("rationale", ""))
+
+
+def make_controller(a):
+    return {"frozen": lambda: Frozen(), "rule": lambda: Rule(), "random": lambda: Random(a.seed), "claude": lambda: Claude(a)}[a.controller]()

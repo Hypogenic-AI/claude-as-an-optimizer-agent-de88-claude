@@ -1,0 +1,2269 @@
+MetaCircle
+September 26, 2026
+META CIRCLE RESEARCH
+Forking: Sudden Overfitting Under Replay
+Shanbin Yu1,3,∗, Shaoyang Guo1,4,∗, Haoran Zhao1,4, Danni Yu1,3, and Ziming Liu1,2,3,†
+1MetaCircle (
+ჭߌᇆି ) 2Shanghai Qizhi Institute 3Tsinghua University 4Peking University
+∗Core contributors, equal contribution †Corresponding author
+This paper studies forking, a generalization failure discovered in NanoGPT autoresearch. Un-
+der data replay, models with an over-encoding n-gram memory branch show a sharp separation
+of training and validation loss at epoch boundaries, resembling the shape of forks. We study
+this phenomenon in a controlled vanilla NanoGPT setting and reproduce it in a DeepSeek-style
+model with Engram. Mechanistically, repeated updates sharpen the continuations observed in
+training while suppressing the probability of unseen continuations, whose loss grows with each
+pass. The n-gram module creates weakly interacting context-specific subspaces, amplifying
+this effect. Low-frequency contexts contribute most of the gap, whereas larger training bud-
+gets and heavily crowded tables suppress it. We also observe forking in short-budget, heavily
+repeated SFT and RL-like regimes. The contributions of this paper are twofold: (1) Forking
+reveals yet another curious phenomenon in deep learning, in addition to grokking and double
+descent. (2) Forking is an unexpected and unpleasant by-product of tricks proposed by autore-
+search agents. While these agents produce an enormous number of results that seem useful,
+we should always be careful with their results.
+Keywords: data replay, sudden overfitting, generalization gap, n-gram memory, autoresearch
+Project page: https://github.com/guoshaoyang-pku/forking/tree/release
+Over-encoding
+there is a dog
+trigram context continuation
+token embedding
+n-gram embedding
+no-gram Transformer
+Transformer
+⃗h
+⃗h: final residual representation (before final LayerNorm)
+N-gram memory offloads part of the context signal
+No data
+replay
+Data
+replay
+pretrain-like
+posttrain-like
+lower
+val-loss
+train-val
+forking
+0 100 200 300
+Optimizer step
+5
+6
+7
+8Loss (nats/token)
+No-gram train
+No-gram val
+N-gram train
+N-gram val
+0 337 674 1011
+Optimizer step
+0
+2
+4
+6
+8Loss (nats/token)
+Forking
+Figure 1: Over-encoding and replay-aligned forking. Left: illustrative context representations. Upper
+right: matched models during the first pass of multi-epoch training. Lower right: the n-gram model under
+replay; vertical lines mark pass boundaries.
+Core-author contact: S. Yu, yusb24@mails.tsinghua.edu.cn; S. Guo, guoshaoyang@stu.pku.edu.cn.
+1 / 42
+arXiv:2610.00394v1  [cs.LG]  30 Sep 2026
+September 26, 2026
+1. Introduction
+Language-model agents are increasingly used to propose, execute, and evaluate research ideas.
+Systems for automated scientific discovery and model improvement extend this process from in-
+dividual coding tasks to iterative experimental search (Lu et al., 2024; Recursive, 2026). Such
+searches can improve a target metric, but they can also reveal behavior that was not part of the
+original objective. Forking is one such discovery from a NanoGPT autoresearch workflow (Fig-
+ure 1). The figure’s schematic arrows are illustrative; the first-pass traces come from multi-epoch
+runs, not a separate no-replay condition.
+The agent’s task was to modify the model architecture and trainer to minimize next-token
+validation bits per byte (BPB). During a small-data experiment, an unexpected pattern occurred:
+training and validation losses initially improved together, but once the loader began replaying pre-
+viously seen text, the curves separated rapidly near the epoch boundary. Training loss continued
+to fall, while validation loss stopped improving or even increased. The gap then grew in steps over
+subsequent passes. This replay-aligned divergence is called forking because the two loss curves
+resemble a fork (Figure 4).
+This behavior resembles overfitting: training loss continues to decrease while validation loss
+deteriorates, a pattern previously observed in language models trained on repeated data (Her-
+nandez et al., 2022). However, such a sharp divergence is not an inevitable consequence of data
+reuse; previous studies show that language models can benefit from several passes over a finite
+corpus (Muennighoff et al., 2023). Through a series of controlled experiments, we trace forking
+to the interaction between data replay and over-encoding, which enriches token representations
+with additional embeddings of local token combinations (Huang et al., 2025). In our model, an
+n-gram module uses the most recent n tokens, including the current token, to retrieve a learned
+embedding from a hash-indexed table. This embedding is injected into the Transformer backbone
+to help predict the next token. Across the configurations we test, adding this module produces a
+pronounced training–validation gap once the training data are replayed.
+To understand why over-encoding promotes overfitting under replay, we examine how the gap
+depends on context frequency. Low-frequency n-gram contexts account for a substantial share
+of the additional gap, and the average gap follows an approximate power-law relationship with
+context frequency over the measured range. We show that the n-gram table makes optimization
+local: by assigning distinct learned representations to different contexts, it lets the model fit each
+context’s prediction problem independently, making it easier to memorize the continuations ob-
+served in training. For rare contexts, only a few valid continuations may be represented in the
+corpus. Replaying the same examples reinforces these continuations without expanding their cov-
+erage, potentially suppressing alternatives needed at validation time. We develop this explanation
+through frequency-dependent interventions, a model of continuation coverage, and an analysis of
+replay dynamics.
+Our main findings are as follows:
+1. Over-encoding amplifies the divergence between training and validation loss when training data
+are replayed.
+2. Incomplete continuation coverage and replay-driven sharpening explain why rare contexts ex-
+hibit larger gaps.
+3. The gap can grow again during continued training on small replayed corpora and in a static
+RLVR-like proxy, even when the tables are frozen.
+The paper is organized to follow these three findings. Section 2 establishes the first by recounting
+the discovery of forking and reproducing it in a controlled setting; Appendix G extends the test
+to a DeepSeek-style architecture. Sections 3 and 4 develop the second: the former measures
+the frequency dependence and tests interventions, while the latter connects these observations
+to continuation coverage and replay dynamics. Section 5 examines the third through continued-
+training experiments and a static RLVR-like proxy, and Section 6 discusses future directions. Due
+to space constraints, related work is discussed in Appendix A.
+2 / 42
+September 26, 2026
+2. Discovery and Phenomenon
+2.1 Discovering and localizing forking
+1 200 400 600
+Optimizer step
+0
+4
+8Loss (nats)
+Epoch 1 Epoch 2
+0
+2
+4
+6
+Update L1 (×108)
+Train Validation Update L1
+Figure 2: Forking and the n-gram RMSProp up-
+date signal near the first replay boundary (boxed).
+As described in Section 1, forking was discovered
+during automated NanoGPT research: training
+and validation losses separate rapidly when data
+replay begins, and their gap grows in steps over
+subsequent passes. To investigate its origin,
+OPHIS, a method that studies training dynam-
+ics through observables of parameters, gradients,
+and optimizer updates (Yu et al., 2026), was used.
+Guided by OPHIS, observables were compared
+across replay conditions, and some n-gram up-
+date signals associated with the loss divergence
+were identified (Figure 2 for example). An ab-
+lation experiment was then conducted in which
+the bigram and trigram table contributions were
+disabled. The table disabling removed the rapid
+replay-aligned divergence, and identified the component to study. Appendix B.2 gives the discov-
+ery setting, screening procedure, and removal experiment.
+2.2 Minimal setting
+After the discovery-stage signal was localized to the n-gram pathway, we reproduced forking with
+NanoGPT and trainable n-gram tables. We take this controlled reproduction as our minimal
+setting. The discovery model combined several architectural and optimization choices, including
+gated value-path injection and multiple n-gram tables; the model below is simpler and distinct
+from the original autoresearch configuration in Appendix B.1.
+Token + position
+representation xℓ
+Transformer block
+Q, K, V projection
+Causal self-attention
+MLP
+Next Transformer block
+(a) input route
+gated / ungated
+(b) V route
+gated
+(c) y route
+gated
+before QKV
+before attention
+after attention
+n-gram injection
+additive injection point
+Figure 3: Three n-gram injection routes.
+We use a NanoGPT backbone with 8 layers,
+6 attention heads, a hidden dimension of 768,
+a vocabulary of 8192 tokens, and a sequence
+length of 2048, together with separate bigram
+and trigram lookup tables. Retrieved embed-
+dings are injected at one of three routes—
+token representations before attention (in-
+put), attention values (v), or attention out-
+put (y)—alongside a no-gram baseline (Fig-
+ure 3); the input route is the default. The
+backbone uses AdamW with learning rate
+6 × 10−4; the tables use momentum-free RM-
+SProp at 128 times the backbone learning
+rate. Learning rates are warmed up for 100
+steps and then held constant. One epoch over
+the fixed single-shard training corpus takes 337 steps, and runs use seed 42 unless stated otherwise.
+Appendix C gives the full contract, numerical precision, and implementation details.
+Training loss (Ltr) is the mean next-token cross-entropy on the current training batch, computed
+before the parameter update. Validation loss (Lva) is the mean next-token cross-entropy on fixed
+held-out validation batches, evaluated after the update. At each evaluation step, the online gap
+is G = Lva − Ltr.
+Figure 4 shows the signature pattern over 2000 updates, with dotted lines marking the 337-step
+replay boundaries. During the first epoch, training and validation losses improve together. Once
+the same text is replayed, training loss keeps falling without a corresponding validation improve-
+ment, and the gap widens—not smoothly but in a staircase aligned with the replay boundaries:
+most of the damage arrives right after each epoch transition and accumulates over successive
+3 / 42
+September 26, 2026
+passes. All three over-encoding routes fork; the attention routes (v, y) fork far more strongly
+than the input route, while the no-gram baseline stays small. The phenomenon is not specific
+to this minimal architecture: a 12-layer DeepSeek-style model with multi-layer Engram input
+over-encoding reproduces forking and responds to low-frequency read masking in the same way
+(Appendix G).
+0 1000 2000
+Optimizer step
+0
+2
+4
+6
+8Cross-entropy (nats)
+Train —   Validation - -
+(a) Training and validation
+0 1000 2000
+Optimizer step
+0
+2
+4
+6
+8Online gap (nats)
+(b) Validation − training
+Input
+Attention output (y)
+Attention value (v)
+No-gram
+Figure 4: Forking under data replay.
+3. Empirical Laws and Interventions
+3.1 Empirical scaling laws
+All experiments below use input injection and, where tables are enabled, a table learning rate 128
+times the backbone learning rate. The frequency analysis uses seeds 42, 43 and 44; the remaining
+experiments use seed 42. All use the online gap of Section 2.2.
+Context frequency. Enabling both tables (220 rows each) and grouping the step-1000 gap by
+context count F in the unrepeated corpus reveals a striking regularity: the bigram gap follows an
+approximate power law over three decades of frequency (Figure 5a). The trigram gap also falls
+with frequency, with larger departures from a power law. Section 4.1 connects this pattern to the
+fraction of novel continuations.
+Table capacity. Bigger tables make forking worse. Across three decades of table rows R in
+bigram-only and trigram-only models, the step-1000 gap generally increases, sublinearly on log-
+log axes, with the bigram curve flattening toward the upper end of the measured range (Figure 5b).
+Training corpus size. Bigger corpora make forking milder. In a trigram-only model with
+220 rows trained for three epochs, varying the corpus over 20 sizes from 6M to 994M prediction
+tokens per epoch (0.125D1–20D1, where D1 is the single-shard budget of 337 batches), the epoch-
+2 and epoch-3 end gaps fall by more than an order of magnitude as the corpus grows, reaching
+0.13 and 0.22 nats at 20D1 (Figure 5c). Two factors can contribute to the decay: a context’s
+unseen-continuation mass decreases with its training count (Appendix E.4), and, at fixed table
+size, a larger corpus spreads each table row over more distinct contexts, diluting per-context
+memorization. Both factors point the same way for production pretraining—a single pass over
+a corpus far larger than the memory—where the coverage account predicts weaker forking; the
+4 / 42
+September 26, 2026
+adverse corner, small corpora replayed for many passes, is exactly post-training, which we test in
+Section 5.
+Epoch count. With the corpus fixed, replay alone drives the growth: over 20 epochs, epoch-
+end gaps increase monotonically for the trigram-only and both-table models while the no-gram
+control’s gap remains very small by comparison (Figure 6b). Dense 2000-step traces (Figure 6a)
+show the growth concentrating at replay boundaries, matching Figure 4b.
+3.2 Causal interventions
+Two interventions in the both-table model test the frequency account directly. Both use the fixed
+single-shard training corpus, run for 1000 updates, and start the intervention at step 338, after
+the first epoch; the two panels of Figure 7 use independent runs, each with its own unmodified
+control.
+Low-frequency retrieval masking. We count context frequencies in the unrepeated training
+corpus and mask the n-gram contribution whenever F ≤ τ , applying the rule separately to the
+bigram and trigram branches with thresholds τ ∈{1, 2, 4, 8, 200}. The retrieved embedding is set
+to zero during both training and evaluation, while the corresponding token remains in the training
+loss. Suppressing low-frequency memory access reduces the gap (Figure 7a): the excess gap is
+concentrated in rare contexts.
+100 101 102 103
+context frequency F
+0.1
+1
+10
+online gap (nats)
+(a)
+100 102 104 106
+table rows R
+0.1
+1
+gap (nats)
+bigram
+trigram (b)
+10 100 1000
+corpus tokens (M)
+0
+1
+2
+3
+4gap (nats)
+epoch 2
+epoch 3 (c)
+Figure 5: Gap scaling with (a) context frequency, (b) table capacity, and (c) corpus size (trigram only).
+Panel (a) shows the mean online gap across seeds 42, 43 and 44 at step 1000, on log–log axes. Markers
+represent 18 frequency bins with 1 ≤ F ≤ 1000; dashed lines are equal-bin log–log fits, with exponents 0.25
+(bigram) and 0.47 (trigram). Appendix E.6 compares these with measured novelty. Panels (b,c) use seed
+42 and the settings described in the text.
+1 1000 2000
+Optimizer step
+0
+2
+4Online gap (nats)
+(a) Across steps
+1 5 10 15 20
+Epoch
+0
+5
+10
+15Online gap (nats)
+(b) Across epochs
+Both tables Trigram-only No-gram
+Figure 6: Gap growth under replay: (a) within epochs, (b) across 20 epochs.
+5 / 42
+September 26, 2026
+Freezing the tables. We train both n-gram tables normally during the first epoch, then freeze
+their parameters while continuing to update the backbone. A pronounced training–validation
+gap still develops after the tables are frozen (Figure 7b): once the tables hold learned context
+representations, the backbone alone can fit them during replay, so freezing the tables does not
+prevent forking.
+0 337 674 1000
+Optimizer step
+0
+1
+2
+3Online gap (nats)
+(a) Low-frequency masking
+0 337 674 1000
+Optimizer step
+0
+1
+2
+3Online gap (nats)
+(b) Table freezing
+Unmasked
+No-gram
+F ≤ 1
+F ≤ 2
+F ≤ 4
+F ≤ 8
+F ≤ 200
+Unfrozen
+Tables frozen
+Figure 7: Causal interventions after epoch 1: (a) low-frequency retrieval masking, (b) table freezing.
+4. Mechanism of Forking
+The approximate power law in Figure 5a is our first clue: why should context frequency organize
+the gap so simply?
+4.1 From the frequency law to novel continuations
+A rare context has had few chances to reveal its possible continuations. Call a validation target
+novel when its context occurs in training but was never followed there by that target, and let
+f (F ) be the fraction of validation positions at context count F ≥ 1 whose continuation is novel.
+Splitting these positions into novel and seen continuations gives the simple approximation
+gapt(F ) ≈ atf (F ) + bt
+
+1 − f (F )
+
+, (1)
+where at and bt are effective loss differences for novel and seen continuations, each relative to the
+training loss in the same frequency bin. Coverage sets the mixture weights; training determines the
+loss penalties. The exact decomposition allows both differences to depend on F (Appendix E.3).
+The novel fraction itself decays approximately as f (F ) ∝ F −α. For bigram contexts, fitting the
+same 18 frequency bins as Figure 5a at step 1000 gives exponents 0.25 for the three-seed mean
+gap and 0.23 for measured novelty. When the novel term dominates and its penalty varies slowly,
+the gap inherits this decay. Good–Turing estimation and conditional continuation tails connect
+the novel fraction to the statistics of the text; the trigram comparison and corrections from the
+seen term and frequency-dependent penalties are developed in Appendix E.6. The frequency law
+thus points to continuation coverage. It remains to explain why replay harms these continuations.
+4.2 Crowding-out under replay
+A finite corpus can underrepresent a continuation: a context whose population distribution assigns
+equal probability to C and D may appear three times with C and once with D, so fitting the
+sample underpredicts D on fresh data. But after the first epoch the same corpus is replayed. Its
+novel fraction is unchanged, while the gap continues to grow by comparable amounts over the
+early epochs (Figure 6; Appendix F.1). Coverage locates the vulnerable positions but does not
+account for this time dependence. We therefore hypothesize that each repetition reinforces seen
+continuations and progressively suppresses alternatives in the context-specific subspace.
+6 / 42
+September 26, 2026
+This would make forking ordinary overfitting confined to very small problems. For a context
+ci, call the next-token logits computed from it its context subspace, and split the vocabulary
+into the continuations of ci seen in training, those that appear only in validation, and the rest
+(Appendix E.2). If training shows a single continuation C, the loss in that subspace is − ln pC ;
+an idealized step directly in logit coordinates raises the logit of C by η(1 − pC ) and, through the
+softmax, lowers every other logit by ηpv. Mass flows from the unseen continuations onto the seen
+one, so the seen-to-unseen odds grow by a factor above one at every epoch with nothing to stop
+them while pC < 1 (Appendix Equation (17)). We call this crowding-out; it provides an idealized
+account of the growth in the novel-continuation penalty with replay.
+Prediction at there is a ? Before Gain
+Before replay Sharpening Recovery
+there is a dog it is a cat
+that is a cat
+dog cat fish rabbit Others dog cat fish rabbit Others dog cat fish rabbit Others
+Data
+replay
+Other subspace
+influence
+Only no-gram
+can do
+Figure 8: Local sharpening and cross-context recovery, illustrated schematically. Dashed marks show
+prior heights; darker extensions show gains. Others denotes the mean probability of the top 20 remaining
+tokens. Measured distributions for there is a appear in Figure 21(e,f).
+Figure 8 illustrates the proposed mechanism: replay sharpens a local distribution, while up-
+dates from related contexts can support alternative continuations. Its heights are illustrative.
+Appendix F.1 presents the measured context distributions, including petting your, together with
+aggregate seen/novel losses and predictive entropy (Figure 9c). The aggregate measurements show
+worsening novel-continuation accuracy in the both-table model while the no-gram control improves;
+individual contexts need not sharpen monotonically. Crowding-out also offers an explanation for
+continued forking after the tables are frozen (Section 3.2): the context-specific representation
+remains available, and backbone updates can continue to favor the observed continuations.
+This leaves one question: why does the same replay improve the no-gram model on novel
+continuations, while the n-gram model grows less accurate? The next experiment shows that the
+table lets sharpening proceed independently within each context.
+4.3 Independency of context subspaces
+Section 4.2 treats each context subspace as evolving on its own. We test this by ablation: from the
+start of epoch 2 or 3, we exclude the next-token loss at a random 2% of training trigram contexts,
+keeping their inputs and all parameters trainable, while a disjoint 2% serve as unmasked peers
+(Appendix F.2). Once the mask starts, the masked cohort’s mean gap stops growing (Figure 9b),
+whereas the peers’ and normal training’s jump again at every replay boundary. In paired one-
+epoch runs, masking reduces the epoch-2 gap increase of the selected contexts from 1.018 to 0.007
+nats, while the peers’ increase stays at 0.997–0.998. Gap growth is generated inside each context’s
+own subspace, not imported from the other 98% of contexts that keep training.
+The mass on train-seen continuations shows the same partition (Figure 9a). In the n-gram
+model, unmasked contexts raise it from 0.43 to 0.69 by epoch 4, while masked contexts end at
+0.40. Without the n-gram module, masked contexts still gain mass (0.22 → 0.39, versus 0.41
+unmasked), and replay also raises the validation-only mass (0.013 → 0.06). The table there-
+fore partitions optimization into weakly interacting context subspaces, inside which replay-driven
+7 / 42
+September 26, 2026
+25
+50
+75
+train-seen (%)
+n-gram unmasked
+n-gram masked
+no-gram unmasked
+no-gram masked
+1 2 3 4
+epoch
+0
+5
+val-only (%)
+(a)
+0 1 2 3 4
+epoch
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+mean gap (nats)
+normal
+peers
+mask ep 2
+mask ep 3 (b)
+1 2 3 4 5
+epoch
+2
+4
+6
+8
+10
+12
+validation CE (nats)
+no-gram, novel
+no-gram, seen
+ngram, novel
+ngram, seen (c)
+Figure 9: Context-subspace evidence for replay-driven sharpening (seed 42). (a) Mean probability mass on
+train-seen continuations (top) and on validation-only continuations (bottom) over four epochs, for masked
+and unmasked context cohorts in the n-gram and no-gram models. (b) Mean fixed-probe gap of the masked
+cohort, of its unmasked peers, and of normal training; dotted lines mark epoch boundaries. (c) Validation
+cross-entropy at the five epoch-end checkpoints for train-seen bigram contexts, split by whether the true
+continuation appeared in training.
+sharpening proceeds unchecked by other contexts. The shared backbone still moves individual
+masked contexts, but it shifts their training and validation losses together and leaves their aver-
+age gap flat.
+5. Forking in Post-Training
+Production pretraining rarely replays data: corpora are large enough that each example is seen
+once, and Section 3.1 accordingly shows the gap shrinking as the training corpus grows. Post-
+training inverts both conditions. Supervised fine-tuning often replays small, expensive corpora
+for several epochs, and reinforcement-learning methods such as GRPO and PPO revisit the same
+prompts across rollout groups and optimization epochs. This section tests whether forking reap-
+pears under exactly these conditions.
+2
+3
+4loss (nats)
+ID
+2
+4
+Magicoder
+1
+2
+3
+OpenR1
+0
+1
+2
+RLVR-MATH
+0 1 2 3 4 5
+epoch
+0
+1
+2gap (nats)
+0 1 2 3 4 5
+epoch
+0.0
+0.5
+1.0
+0 1 2 3 4 5
+epoch
+0.0
+0.5
+0 1 2 3 4 5
+epoch
+0.0
+0.5
+Table trainable Table frozen Online train Fixed validation
+Figure 10: Continued training on replayed corpora. Solid lines show online training loss, dashed lines
+fixed validation loss, and the lower row their difference.
+Continued training on small replayed corpora. We start from the low-gap 20×-corpus tri-
+gram checkpoint (gap 0.214 at step 20,220), reset both optimizers with a fresh 100-step warmup,
+8 / 42
+September 26, 2026
+and replay three 333-batch corpora for five epochs: a same-distribution continuation of the pre-
+training corpus (ID), Magicoder (code) (Wei et al., 2024), and OpenR1-Math (math) (Hugging
+Face, 2025). Each corpus is run with the trigram table trainable or frozen from the start of con-
+tinued training, while the backbone remains trainable. With a trainable table the gap reopens on
+every source: endpoint gaps are 2.463 (ID), 0.924 (Magicoder), and 0.678 (OpenR1), as shown
+in Figure 10. Freezing reduces but does not eliminate the gap: the corresponding endpoints are
+0.341, 0.198, and 0.158. Values for ID use seed 42; the other sources average downstream seeds
+42, 43, and 44 from the same pretrained checkpoint. The full protocol and endpoint table are in
+Appendix H.
+Verifier-selected data as an RL proxy. Verifier-filtered policy optimization revisits prompts
+across rollout groups and optimization epochs. As a data-reuse proxy, we replay RLVR-MATH
+from the Tulu 3 release (Lambert et al., 2025), with the reference answer appended once, using an
+all-token language-model objective rather than on-policy reinforcement learning. The prepared
+333-batch pool contains approximately 8.54 raw-source token cycles per nominal epoch. Mean
+endpoint gaps are 0.509 (trainable) and 0.434 (frozen), as shown in the RLVR-MATH column of
+Figure 10; the frozen-table residual exceeds that on the three other sources.
+These continued-training experiments show that replaying a narrow corpus can reopen a train–
+validation gap, and freezing the local memory mitigates but does not prevent it. They motivate
+monitoring this divergence in replay-heavy post-training pipelines.
+6. Future Work
+Forking under over-encoding with data replay is a robust phenomenon, and its impact is largest
+in the short-budget, heavily repeated regimes of SFT and RL. This paper concentrates on the
+mechanism, which we consider reasonably complete; the next step is to characterize forking in
+production-scale models and to determine which production failures it accounts for. Such a study
+is currently limited by the scarcity of open over-encoding models—the most prominent, DeepSeek-
+V4.1-Flash (DeepSeek-AI et al., 2026), is very recent and very large—but its importance will grow
+as over-encoding matures.
+Beyond loss regularities, future work should locate the downstream performance harm of fork-
+ing and develop ways to avoid it. Masking low-frequency contexts is a promising candidate. An
+alternative is to restrict the over-encoding vocabulary at construction time by BPE-style aggre-
+gation, extrapolating the tokenizer-training algorithm so that low-frequency n-grams never enter
+the table; the over-encoding scheme of SCONE (Yu et al., 2025) already adopts this design.
+References
+Vincent-Pierre Berges, Barlas Oguz, Daniel Haziza, Wen-Tau Yih, Luke Zettlemoyer, and Gargi
+Ghosh. Memory layers at scale. In Proceedings of the 42nd International Conference on Machine
+Learning, volume 267 of Proceedings of Machine Learning Research, pages 3831–3842. PMLR,
+2025. URL https://proceedings.mlr.press/v267/berges25a.html.
+Stella Biderman, USVSN Sai Prashanth, Lintang Sutawika, Hailey Schoelkopf, Quentin Anthony,
+Shivanshu Purohit, and Edward Raff. Emergent and predictable memorization in large language
+models. In Advances in Neural Information Processing Systems, volume 36, pages 28072–28090.
+Curran Associates, Inc., 2023. URL https://proceedings.neurips.cc/paper_files/paper
+/2023/hash/59404fb89d6194641c69ae99ecdf8f6d-Abstract-Conference.html.
+Piotr Bojanowski, Edouard Grave, Armand Joulin, and Tomas Mikolov. Enriching word vectors
+with subword information. Transactions of the Association for Computational Linguistics, 5:
+135–146, 2017. doi: 10.1162/tacl_a_00051. URL https://aclanthology.org/Q17-1010/.
+Sebastian Borgeaud, Arthur Mensch, Jordan Hoffmann, Trevor Cai, Eliza Rutherford, Katie Mil-
+lican, George van den Driessche, Jean-Baptiste Lespiau, Bogdan Damoc, Aidan Clark, Diego
+9 / 42
+September 26, 2026
+de Las Casas, Aurelia Guy, Jacob Menick, Roman Ring, Tom Hennigan, Saffron Huang, Loren
+Maggiore, Chris Jones, Albin Cassirer, Andy Brock, Michela Paganini, Geoffrey Irving, Oriol
+Vinyals, Simon Osindero, Karen Simonyan, Jack W. Rae, Erich Elsen, and Laurent Sifre. Im-
+proving language models by retrieving from trillions of tokens. In Proceedings of the 39th
+International Conference on Machine Learning, volume 162 of Proceedings of Machine Learn-
+ing Research, pages 2206–2240. PMLR, 2022. URL https://proceedings.mlr.press/v162/b
+orgeaud22a.html.
+Nicholas Carlini, Daphne Ippolito, Matthew Jagielski, Katherine Lee, Florian Tramèr, and
+Chiyuan Zhang. Quantifying memorization across neural language models. In International
+Conference on Learning Representations, 2023. URL https://openreview.net/forum?id=Ta
+tRHT_1cK.
+Fredrik Carlsson, Fangyu Liu, Daniel Ward, Murathan Kurfali, and Joakim Nivre. The hyperfit-
+ting phenomenon: Sharpening and stabilizing LLMs for open-ended text generation. In Inter-
+national Conference on Learning Representations, 2025. URL https://openreview.net/for
+um?id=Ij9ilPh36h.
+Stanley F. Chen and Joshua Goodman. An empirical study of smoothing techniques for language
+modeling. Computer Speech & Language, 13(4):359–394, 1999. doi: 10.1006/csla.1999.0128.
+URL https://doi.org/10.1006/csla.1999.0128.
+Runxi Cheng, Yuchen Guan, Yongxian Wei, Qianpu Sun, Qixiu Li, Sinan Du, Feng Xiong, Chun
+Yuan, Yan Lu, and Yeyun Gong. Memory Grafting: Scaling language model pre-training via
+offline conditional memory, 2026a. URL https://arxiv.org/abs/2605.20948.
+Xin Cheng, Wangding Zeng, Damai Dai, Qinyu Chen, Bingxuan Wang, Zhenda Xie, Kezhao
+Huang, Xingkai Yu, Zhewen Hao, Han Zhang, Yu-Kun Li, Huishuai Zhang, Dongyan Zhao,
+and Wenfeng Liang. Conditional memory via scalable lookup: A new axis of sparsity for large
+language models. In Maria Liakata, Viviane P. Moreira, Jiajun Zhang, and David Jurgens,
+editors, Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics
+(Volume 1: Long Papers), pages 4968–4990, San Diego, California, United States, July 2026b.
+Association for Computational Linguistics. ISBN 979-8-89176-390-6. doi: 10.18653/v1/2026.a
+cl-long.226. URL https://aclanthology.org/2026.acl-long.226/.
+DeepSeek-AI et al. DeepSeek-V4.1-Flash: Pushing the limits of KV cache compression, 2026. URL
+https://arxiv.org/abs/2609.19969.
+Vitaly Feldman. Does learning require memorization? A short tale about a long tail. In Proceedings
+of the 52nd Annual ACM SIGACT Symposium on Theory of Computing (STOC), pages 954–959.
+ACM, 2020. doi: 10.1145/3357713.3384290. URL https://doi.org/10.1145/3357713.3384
+290.
+Vitaly Feldman and Chiyuan Zhang. What neural networks memorize and why: Discovering
+the long tail via influence estimation. In Advances in Neural Information Processing Systems,
+volume 33, pages 2881–2891. Curran Associates, Inc., 2020. URL https://proceedings.neur
+ips.cc/paper_files/paper/2020/hash/1e14bfe2714193e7af5abc64ecbd6b46-Abstract.
+html.
+William A. Gale and Geoffrey Sampson. Good–Turing frequency estimation without tears. Journal
+of Quantitative Linguistics, 2(3):217–237, 1995. doi: 10.1080/09296179508590051. URL
+https://www.grsampson.net/AGTf.pdf.
+Mor Geva, Roei Schuster, Jonathan Berant, and Omer Levy. Transformer feed-forward layers are
+key-value memories. In Proceedings of the 2021 Conference on Empirical Methods in Natural
+Language Processing, pages 5484–5495, 2021. doi: 10.18653/v1/2021.emnlp-main.446. URL
+https://doi.org/10.18653/v1/2021.emnlp-main.446.
+10 / 42
+September 26, 2026
+Alexander Gnedin, Ben Hansen, and Jim Pitman. Notes on the occupancy problem with infinitely
+many boxes: General asymptotics and power laws. Probability Surveys, 4:146–171, 2007. doi:
+10.1214/07-PS092. URL https://arxiv.org/abs/math/0701718.
+I. J. Good. The population frequencies of species and the estimation of population parameters.
+Biometrika, 40(3–4):237–264, 1953. doi: 10.1093/biomet/40.3-4.237.
+Edouard Grave, Armand Joulin, and Nicolas Usunier. Improving neural language models with
+a continuous cache. In International Conference on Learning Representations, 2017. URL
+https://openreview.net/forum?id=B184E5qee.
+Chuan Guo, Geoff Pleiss, Yu Sun, and Kilian Q. Weinberger. On calibration of modern neural
+networks. In Proceedings of the 34th International Conference on Machine Learning, volume 70
+of Proceedings of Machine Learning Research, pages 1321–1330. PMLR, 2017. URL https:
+//proceedings.mlr.press/v70/guo17a.html.
+Danny Hernandez, Tom Brown, Tom Conerly, Nova DasSarma, Dawn Drain, Sheer El-Showk,
+Nelson Elhage, Zac Hatfield-Dodds, Tom Henighan, Tristan Hume, Scott Johnston, Ben Mann,
+Chris Olah, Catherine Olsson, Dario Amodei, Nicholas Joseph, Jared Kaplan, and Sam Mc-
+Candlish. Scaling laws and interpretability of learning from repeated data. arXiv preprint
+arXiv:2205.10487, 2022. URL https://arxiv.org/abs/2205.10487.
+Jeremy Howard and Jonathan Whitaker. Can LLMs learn from a single example? fast.ai blog,
+September 2023. URL https://www.fast.ai/posts/2023-09-04-learning-jumps/. Pub-
+lished September 4, 2023.
+Hongzhi Huang, Defa Zhu, Banggu Wu, Yutao Zeng, Ya Wang, Qiyang Min, and Zhou Xun.
+Over-Tokenized Transformer: Vocabulary is generally worth scaling. In Proceedings of the 42nd
+International Conference on Machine Learning, volume 267 of Proceedings of Machine Learning
+Research, pages 26261–26282. PMLR, 13–19 Jul 2025. URL https://proceedings.mlr.pres
+s/v267/huang25bb.html.
+Qian Huang, Jian Vora, Percy Liang, and Jure Leskovec. MLAgentBench: Evaluating language
+agents on machine learning experimentation. In Proceedings of the 41st International Conference
+on Machine Learning, volume 235 of Proceedings of Machine Learning Research, pages 20271–
+20309. PMLR, 2024. URL https://proceedings.mlr.press/v235/huang24y.html.
+Hugging Face. OpenR1-Math-220k. Hugging Face dataset, 2025. URL https://huggingface.
+co/datasets/open-r1/OpenR1-Math-220k.
+Atindra Jha, Margaret Li, Jure Leskovec, Percy Liang, and Luke Zettlemoyer. Data scarcity
+and model sparsity: Mixtures-of-experts overfit more to repeated data, 2026. URL https:
+//arxiv.org/abs/2609.11917.
+Nikhil Kandpal, Eric Wallace, and Colin Raffel. Deduplicating training data mitigates privacy
+risks in language models. In Proceedings of the 39th International Conference on Machine
+Learning, volume 162 of Proceedings of Machine Learning Research, pages 10697–10707. PMLR,
+2022. URL https://proceedings.mlr.press/v162/kandpal22a.html.
+Nikhil Kandpal, Haikang Deng, Adam Roberts, Eric Wallace, and Colin Raffel. Large language
+models struggle to learn long-tail knowledge. In Proceedings of the 40th International Conference
+on Machine Learning, volume 202 of Proceedings of Machine Learning Research, pages 15696–
+15707. PMLR, 2023. URL https://proceedings.mlr.press/v202/kandpal23a.html.
+Andrej Karpathy. nanoGPT. GitHub repository, 2022. URL https://github.com/karpathy/
+nanoGPT. Accessed 2026-09-16.
+11 / 42
+September 26, 2026
+Andrej Karpathy. Autoresearch. GitHub repository, 2026. URL https://github.com/karpath
+y/autoresearch. Accessed 2026-09-16.
+Slava M. Katz. Estimation of probabilities from sparse data for the language model component
+of a speech recognizer. IEEE Transactions on Acoustics, Speech, and Signal Processing, 35(3):
+400–401, 1987. doi: 10.1109/TASSP.1987.1165125. URL https://doi.org/10.1109/TASSP.
+1987.1165125.
+Urvashi Khandelwal, Omer Levy, Dan Jurafsky, Luke Zettlemoyer, and Mike Lewis. Generalization
+through memorization: Nearest neighbor language models. In International Conference on
+Learning Representations, 2020. URL https://openreview.net/forum?id=HklBjCEKvH.
+Reinhard Kneser and Hermann Ney. Improved backing-off for M-gram language modeling. In
+Proceedings of the 1995 International Conference on Acoustics, Speech, and Signal Processing
+(ICASSP), volume 1, pages 181–184. IEEE, 1995. doi: 10.1109/ICASSP.1995.479394. URL
+https://doi.org/10.1109/ICASSP.1995.479394.
+Nathan Lambert, Jacob Morrison, Valentina Pyatkin, Shengyi Huang, Hamish Ivison, Faeze Brah-
+man, Lester James Validad Miranda, Alisa Liu, Nouha Dziri, Xinxi Lyu, Yuling Gu, Saumya
+Malik, Victoria Graf, Jena D. Hwang, Jiangjiang Yang, Ronan Le Bras, Oyvind Tafjord, Christo-
+pher Wilhelm, Luca Soldaini, Noah A. Smith, Yizhong Wang, Pradeep Dasigi, and Hannaneh
+Hajishirzi. TÜLU 3: Pushing frontiers in open language model post-training. In Second Con-
+ference on Language Modeling, 2025. URL https://openreview.net/forum?id=i1uGbfHHpH.
+Guillaume Lample, Alexandre Sablayrolles, Marc’Aurelio Ranzato, Ludovic Denoyer, and Hervé
+Jégou. Large memory layers with product keys. In Advances in Neural Information Processing
+Systems, volume 32. Curran Associates, Inc., 2019. URL https://proceedings.neurips.cc
+/paper_files/paper/2019/file/9d8df73a3cfbf3c5b47bc9b50f214aff-Paper.pdf.
+Katherine Lee, Daphne Ippolito, Andrew Nystrom, Chiyuan Zhang, Douglas Eck, Chris Callison-
+Burch, and Nicholas Carlini. Deduplicating training data makes language models better. In
+Proceedings of the 60th Annual Meeting of the Association for Computational Linguistics (Vol-
+ume 1: Long Papers), pages 8424–8445, 2022. doi: 10.18653/v1/2022.acl-long.577. URL
+https://doi.org/10.18653/v1/2022.acl-long.577.
+Jiacheng Liu, Sewon Min, Luke Zettlemoyer, Yejin Choi, and Hannaneh Hajishirzi. Infini-gram:
+Scaling unbounded n-gram language models to a trillion tokens. In First Conference on Language
+Modeling (COLM), 2024. URL https://openreview.net/forum?id=u2vAyMeLMm.
+Chris Lu, Cong Lu, Robert Tjarko Lange, Jakob Foerster, Jeff Clune, and David Ha. The AI Scien-
+tist: Towards fully automated open-ended scientific discovery. arXiv preprint arXiv:2408.06292,
+2024. URL https://arxiv.org/abs/2408.06292.
+Chris Lu, Cong Lu, Robert Tjarko Lange, Yutaro Yamada, Shengran Hu, Jakob Foerster, David
+Ha, and Jeff Clune. Towards end-to-end automation of AI research. Nature, 651(8107):914–919,
+2026. doi: 10.1038/s41586-026-10265-5. URL https://doi.org/10.1038/s41586-026-10265
+-5.
+Niklas Muennighoff, Alexander M. Rush, Boaz Barak, Teven Le Scao, Aleksandra Piktus, Noua-
+mane Tazi, Sampo Pyysalo, Thomas Wolf, and Colin Raffel. Scaling data-constrained language
+models. In Advances in Neural Information Processing Systems, volume 36, pages 50358–50376.
+Curran Associates, Inc., 2023. URL https://proceedings.neurips.cc/paper_files/paper
+/2023/file/9d89448b63ce1e2e8dc7af72c984c196-Paper-Conference.pdf.
+Artidoro Pagnoni, Ramakanth Pasunuru, Pedro Rodriguez, John Nguyen, Benjamin Muller, Mar-
+garet Li, Chunting Zhou, Lili Yu, Jason E. Weston, Luke Zettlemoyer, Gargi Ghosh, Mike Lewis,
+Ari Holtzman, and Srini Iyer. Byte Latent Transformer: Patches scale better than tokens. In
+12 / 42
+September 26, 2026
+Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Vol-
+ume 1: Long Papers), pages 9238–9258, 2025. doi: 10.18653/v1/2025.acl-long.453. URL
+https://doi.org/10.18653/v1/2025.acl-long.453.
+Recursive. First steps toward automated AI research. Blog post, June 2026. URL https:
+//www.recursive.com/articles/first-steps-toward-automated-ai-research.
+Aurko Roy, Rohan Anil, Guangda Lai, Benjamin Lee, Jeffrey Zhao, Shuyuan Zhang, Shibo Wang,
+Ye Zhang, Shen Wu, Rigel Swavely, Tao (Alex) Yu, Phuong Dao, Christopher Fifty, Zhifeng
+Chen, and Yonghui Wu. N-Grammer: Augmenting Transformers with latent n-grams, 2022.
+URL https://arxiv.org/abs/2207.06366.
+Dan Svenstrup, Jonas Meinertz Hansen, and Ole Winther. Hash embeddings for eﬀicient word
+representations. In Advances in Neural Information Processing Systems, volume 30. Curran
+Associates, Inc., 2017. URL https://proceedings.neurips.cc/paper_files/paper/2017/
+file/f0f6ba4b5e0000340312d33c212c3ae8-Paper.pdf.
+Yee Whye Teh. A hierarchical Bayesian language model based on Pitman-Yor processes. In
+Nicoletta Calzolari, Claire Cardie, and Pierre Isabelle, editors, Proceedings of the 21st In-
+ternational Conference on Computational Linguistics and 44th Annual Meeting of the As-
+sociation for Computational Linguistics, pages 985–992, Sydney, Australia, July 2006. As-
+sociation for Computational Linguistics. doi: 10.3115/1220175.1220299. URL https:
+//aclanthology.org/P06-1124/.
+Kushal Tirumala, Aram H. Markosyan, Luke Zettlemoyer, and Armen Aghajanyan. Memorization
+without overfitting: Analyzing the training dynamics of large language models. In Advances
+in Neural Information Processing Systems, volume 35, pages 38274–38290. Curran Associates,
+Inc., 2022. URL https://proceedings.neurips.cc/paper_files/paper/2022/file/fa050
+9f4dab6807e2cb465715bf2d249-Paper-Conference.pdf.
+Yuxiang Wei, Zhe Wang, Jiawei Liu, Yifeng Ding, and Lingming Zhang. Magicoder: Empowering
+code generation with OSS-Instruct. In Proceedings of the 41st International Conference on
+Machine Learning, volume 235 of Proceedings of Machine Learning Research, pages 52632–52657.
+PMLR, 2024. URL https://proceedings.mlr.press/v235/wei24h.html.
+Kilian Q. Weinberger, Anirban Dasgupta, John Langford, Alexander J. Smola, and Josh Atten-
+berg. Feature hashing for large scale multitask learning. In Proceedings of the 26th Annual
+International Conference on Machine Learning (ICML), pages 1113–1120. ACM, 2009. doi:
+10.1145/1553374.1553516. URL https://doi.org/10.1145/1553374.1553516.
+Yuhuai Wu, Markus N. Rabe, DeLesley Hutchins, and Christian Szegedy. Memorizing Trans-
+formers. In International Conference on Learning Representations, 2022. URL https:
+//openreview.net/forum?id=TrjbxzRcnf-.
+Frank F. Xu, Uri Alon, and Graham Neubig. Why do nearest neighbor language models
+work? In Proceedings of the 40th International Conference on Machine Learning, volume
+202 of Proceedings of Machine Learning Research, pages 38325–38341. PMLR, 2023. URL
+https://proceedings.mlr.press/v202/xu23a.html.
+Fuzhao Xue, Yao Fu, Wangchunshu Zhou, Zangwei Zheng, and Yang You. To repeat or not
+to repeat: Insights from scaling LLM under token-crisis. In Advances in Neural Information
+Processing Systems, volume 36, pages 59304–59322. Curran Associates, Inc., 2023. URL https:
+//proceedings.neurips.cc/paper_files/paper/2023/hash/b9e472cd579c83e2f6aa3459f
+46aac28-Abstract-Conference.html.
+Yutaro Yamada, Robert Tjarko Lange, Cong Lu, Shengran Hu, Chris Lu, Jakob Foerster, Jeff
+Clune, and David Ha. The AI Scientist-v2: Workshop-level automated scientific discovery via
+13 / 42
+September 26, 2026
+agentic tree search. arXiv preprint arXiv:2504.08066, 2025. URL https://arxiv.org/abs/25
+04.08066.
+Da Yu, Edith Cohen, Badih Ghazi, Yangsibo Huang, Pritish Kamath, Ravi Kumar, Daogao Liu,
+and Chiyuan Zhang. Scaling embedding layers in language models. In D. Belgrave, C. Zhang,
+H. Lin, R. Pascanu, P. Koniusz, M. Ghassemi, and N. Chen, editors, Advances in Neural Infor-
+mation Processing Systems, volume 38, Main Conference, pages 31969–31995. Curran Associates,
+Inc., 2025. doi: 10.52202/085713-1074. URL https://proceedings.neurips.cc/paper_fil
+es/paper/2025/file/2e067924aeeb02ae9919803fd08d8b4b-Paper-Conference.pdf.
+Shanbin Yu, Danni Yu, Baiyu Zhu, Jinxin Wang, Peihang Li, Zirui Peng, Haoran Zhao, Leqian
+Yang, Yuting He, Shaoyang Guo, Zirui Ren, Qingyu Qu, Chencheng Tang, and Ziming Liu.
+OPHIS: Towards mechanistic auto-research. MetaCircle Blog, July 2026. URL https://meta
+-circle.com/blog/ophis-a-new-paradigm-for-autoresearch.
+Chiyuan Zhang, Samy Bengio, Moritz Hardt, Benjamin Recht, and Oriol Vinyals. Understand-
+ing deep learning requires rethinking generalization. In International Conference on Learning
+Representations, 2017. URL https://openreview.net/forum?id=Sy8gdB9xx.
+Chunting Zhou, Pengfei Liu, Puxin Xu, Srinivasan Iyer, Jiao Sun, Yuning Mao, Xuezhe Ma, Avia
+Efrat, Ping Yu, Lili Yu, Susan Zhang, Gargi Ghosh, Mike Lewis, Luke Zettlemoyer, and Omer
+Levy. LIMA: Less is more for alignment. In Advances in Neural Information Processing Systems,
+volume 36, pages 55006–55021. Curran Associates, Inc., 2023. URL https://proceedings.ne
+urips.cc/paper_files/paper/2023/hash/ac662d74829e4407ce1d126477f4a03a-Abstrac
+t-Conference.html.
+14 / 42
+September 26, 2026
+A. Related Work
+Over-encoding. Adding n-gram embeddings is one way to implement over-encoding. The Over-
+Tokenized Transformer adds hashed embeddings of several n-gram orders to the input embedding
+and reports performance comparable to baselines about twice its size at no additional compute
+(Huang et al., 2025). Related methods construct and use n-gram representations in different
+ways: FastText sums character n-gram vectors (Bojanowski et al., 2017); N-Grammer embeds
+latent bigram ids (Roy et al., 2022); SCONE learns contextual embeddings for frequent n-grams
+and keeps them off-accelerator at inference (Yu et al., 2025); and BLT uses hashed byte n-gram
+embeddings to form patch representations (Pagnoni et al., 2025). Engram retrieves hashed n-
+gram embeddings at several layers and gates them into the residual stream, outperforming an
+iso-parameter, iso-FLOPs mixture-of-experts baseline (Cheng et al., 2026b); an Engram memory
+with 196B parameters ships in the open-weight DeepSeek-V4.1-Flash (DeepSeek-AI et al., 2026).
+An automated search for NanoChat training recipes also found hashed bigram and trigram em-
+beddings injected into attention values (Recursive, 2026). Beyond these n-gram constructions,
+more general techniques provide ways to represent large feature sets compactly. Feature hashing
+maps an unbounded feature space into a fixed number of rows at the cost of collisions (Weinberger
+et al., 2009), while Hash Embeddings combine shared hashed components with learned importance
+weights (Svenstrup et al., 2017). In our work, we compare three injection routes under repeated
+passes over a fixed corpus and characterize the resulting forking.
+Other memory architectures. Product-key memories (Lample et al., 2019) and memory lay-
+ers at scale (Berges et al., 2025) add large trainable key–value tables with sparse access, and feed-
+forward layers can themselves be read as key–value memories (Geva et al., 2021). Non-parametric
+alternatives interpolate with nearest neighbors in a datastore (Khandelwal et al., 2020; Xu et al.,
+2023), attend to retrieved chunks (Borgeaud et al., 2022), cache recent hidden states (Grave
+et al., 2017; Wu et al., 2022), or query unbounded n-gram counts (Liu et al., 2024). Memory
+Grafting precomputes values for frequent n-grams with a separate model and freezes them during
+pretraining (Cheng et al., 2026a). An n-gram table differs from learned-key memories in that its
+routing is fixed by the input tokens rather than learned; we show that this fixed routing, which
+gives each context its own coordinates, is what lets repetition turn into per-context memorization
+(Section 4.2).
+Training with data replay. Repeated training can be useful when data are limited: up to
+about four epochs of repetition are nearly as useful as fresh data, with rapidly diminishing returns
+afterwards (Muennighoff et al., 2023). Multi-epoch training is also used in successful fine-tuning
+recipes; LIMA trains on 1,000 examples for 15 epochs (Zhou et al., 2023).
+Other studies document its costs. Repeating a small subset can disproportionately harm test
+loss and damage copying and induction-head circuits (Hernandez et al., 2022); duplication in-
+creases verbatim extraction, which deduplication reduces (Carlini et al., 2023; Lee et al., 2022;
+Kandpal et al., 2022). Concurrently with our work, Jha et al. (2026) find that mixture-of-experts
+models overfit repeated data more than dense models and degrade at lower repetition counts.
+Further work suggests that the effects of repetition depend on the training conditions and
+the measure of performance. Dataset size, model size, and training objective affect multi-epoch
+degradation, and dropout is the only common regularizer found to help substantially in the study
+of Xue et al. (2023). Hyperfitting reports worse validation loss but better long-form generation
+after fitting a small set to near-zero training loss (Carlsson et al., 2025). More generally, neural
+networks can fit even random labels (Zhang et al., 2017); larger language models memorize faster
+and forget less (Tirumala et al., 2022), yet memorization of specific sequences is hard to predict
+from smaller runs (Biderman et al., 2023). Howard and Whitaker (2023) report abrupt decreases
+in training loss at epoch boundaries, sometimes accompanied by increasing validation loss, during
+language-model fine-tuning. They interpret these patterns in terms of rapid memorization and
+overconfidence. Calibration is a separate concern: neural networks can be overconfident relative
+15 / 42
+September 26, 2026
+to their accuracy (Guo et al., 2017). Architecture further changes the response to replay: in the
+MoE study, overfitting grows with sparsity as set by total rather than active parameters, routing
+stabilizes early, and expert specialization correlates with overfitting (Jha et al., 2026). Building
+on these observations, we investigate replay-induced train–validation divergence in greater detail
+and identify over-encoding as a factor that amplifies it. Through controlled interventions and
+context-frequency analysis, we examine how repeated training sharpens observed continuations
+while suppressing unseen alternatives.
+Natural-language distributions. Long-tailed distributions make rare events diﬀicult to cover
+in a finite sample. Memorizing rare examples can be necessary for near-optimal generalization
+under such distributions (Feldman, 2020; Feldman and Zhang, 2020), while language models learn
+knowledge about rare entities poorly (Kandpal et al., 2023). Good–Turing estimation infers the
+probability of unseen outcomes from singleton counts (Good, 1953; Gale and Sampson, 1995), and
+occupancy theory relates the decay of this missing mass to the tail of the sampling distribution
+(Gnedin et al., 2007). Classical language models address sparse observations through smoothing:
+maximum-likelihood estimates assign zero probability to unobserved events, while Katz back-off,
+Kneser–Ney smoothing, and hierarchical Pitman–Yor models reserve probability mass for them
+in different ways (Katz, 1987; Kneser and Ney, 1995; Chen and Goodman, 1999; Teh, 2006). In
+our work, we study these distributional properties at the level of context-specific continuations,
+linking poor coverage in rare contexts to forking under replay (Appendix E.3). Low-frequency
+masking provides a simple analogue of back-off.
+Automated research. Automated research spans the evaluation of individual experimental
+tasks and the automation of a broader research process. MLAgentBench benchmarks language-
+model agents on machine-learning experimentation (Huang et al., 2024). The AI Scientist and
+subsequent work extend the scope to idea generation, experiments, and paper writing (Lu et al.,
+2024; Yamada et al., 2025; Lu et al., 2026). Another line of work focuses on improving training
+code under a fixed computational budget. NanoGPT provides a small language-model training
+implementation (Karpathy, 2022), while Autoresearch and Recursive’s searches explore training
+recipes using fixed-budget metrics such as validation bits per byte (Karpathy, 2026; Recursive,
+2026). These searches offer a setting in which changes to an architecture or training procedure
+can be evaluated through repeated experiments. OPHIS guides such searches with measurements
+of internal training dynamics (Yu et al., 2026), bringing the behavior of model components into
+the investigation alongside the target metric. Forking was first observed during an OPHIS-guided
+architecture search on NanoGPT (Appendix B). Our work illustrates a by-product of automated
+search: a component selected for a better target metric under a single-pass budget can fail under
+a different data regime. Following this observation, we examine the failure under replay and use
+interventions to investigate its mechanism.
+B. Original Task and OPHIS Experiments
+B.1 The original task and discovery setting
+NanoGPT RSI searches for changes that reduce validation bits per byte (BPB). An agent mod-
+ifies train.py within a fixed compute budget, evaluates the result, and continues to revise the
+architecture and training strategy. The original automated search used a training budget of
+approximately five minutes per experiment (Karpathy, 2026; Recursive, 2026). The small-data
+experiment in which forking was discovered instead used 2000 optimizer steps to inspect a longer
+trajectory. Forking was an unexpected outcome of this process.
+The text came from the Hugging Face dataset karpathy/climbmix-400b-shuffle, using shards
+1–10 and 6542. In the discovery-stage split, shards 1–3 were used for training, and shards 4–10
+and 6542 for validation. The loader read and packed text in a fixed order, then restarted after
+traversing the training shards. Three shards did not provide enough unique data for 2000 steps,
+so the run necessarily entered later epochs. Training and validation losses initially decreased to-
+16 / 42
+September 26, 2026
+gether. When text began to repeat, training loss continued to fall while validation loss flattened
+or increased, producing a rapid divergence near the epoch boundary.
+The agent-added n-gram module used independent learnable lookup tables at different layers.
+Each bigram or trigram context was mapped through two hashes. The two retrieved half-width vec-
+tors were concatenated, then injected into the attention value branch through an input-dependent
+sigmoid gate:
+v(ℓ) t ← v(ℓ) t + g(ℓ) 2,t ⊙ e(ℓ) 2,t + g(ℓ) 3,t ⊙ e(ℓ) 3,t . (2)
+Here e(ℓ) n,t is the concatenated lookup result; the gate is computed from the corresponding channels
+of that layer’s input. Hash constants and table parameters differ across layers. The retrieved
+vectors enter the value branch, rather than being added directly to the token embedding.
+Table 1 records the frozen configuration used in the observable-localization experiments below.
+It differs from the later controlled setting in Section 2.2.
+Table 1: Configuration for discovery-stage observable screening. The architecture and training settings
+were determined by the search agent and held fixed during screening. Layer indices start at one.
+Component Configuration
+Backbone 8 layers; hidden dimension 768; 6 attention heads; head dimension 128.
+Input and batch Sequence length 2048; 72 sequences or 147456 tokens per update; gradient ac-
+cumulation 1.
+Tokenizer Shared tokenizer; vocabulary 8192; built from the first ten shards.
+N-gram tables Two tables per order and injection layer; each has 524288 rows of dimension
+384. Bigram at layers 2, 4, 6, 8; trigram at layers 2, 6, 8.
+Optimizers Muon for matrix parameters, base learning rate 0.04; grouped AdamW for to-
+ken/value embeddings, output and scalar parameters; RMSProp for bigram/tri-
+gram tables, learning rate 0.6, second-moment decay 0.999, no weight decay.
+Schedule Archived baseline schedule: Muon and ordinary AdamW warmdown begins at
+5% and 35% of the step budget, respectively; final multiplier 0.05. N-gram
+table learning rates remain constant.
+Logging Four runs, each 1000 steps, seed 42. Validation uses four batches every five
+steps. Optimizer observables are normally logged every five steps and at every
+step in the 320–380 window, alongside parameter and layer statistics.
+B.2 Localizing the n-gram pathway across controlled replay schedules
+We sought observables whose changes consistently tracked forking, so that their parameter-group
+attribution could help locate the responsible component. OPHIS recorded too many observables
+for manual inspection of every curve, making an automated screening procedure necessary. Start-
+ing from the single-shard replay experiment, we added controls that changed when and how
+training data were reused. We then defined screening rules from the expected timing and shape
+of forking in these experiments. Only observables that passed every rule were retained for manual
+review. Finally, we disabled the implicated component to test its contribution to forking.
+B.2.1 Four experiments used to screen observables
+We varied when training data were first reused and how reuse was organized, while fixing the
+model, optimizer configuration, tokenizer, and step budget. The four experiments distinguish
+ordinary replay, delayed replay, random repetition without a full-pass transition, and an imposed
+replay cycle.
+E1 (TR1): sequential replay of one shard. The loader repeatedly traversed shard 1 in a
+fixed order. The second epoch started at step 338, followed by pronounced forking; the third
+started at step 687, with a further increase in the gap. This run supplied the boundary event to
+be localized.
+17 / 42
+September 26, 2026
+E2 (TR2): sequential replay of two shards. The loader used shards 1 and 2 before restart-
+ing. At approximately step 350, it was still in the first traversal, and the training and validation
+curves remained close. The second epoch started at step 683, and the divergence was delayed ac-
+cordingly. This control distinguishes a response to reuse from a change tied only to the absolute
+training step.
+E3: random sampling with replacement. Documents were sampled uniformly with replace-
+ment from shard 1, then tokenized and packed into batches. Repeated documents could occur
+from the beginning of training. A gap developed gradually, but there was no full-pass replay
+transition near step 350. This supplied a control for the local boundary event.
+E4: 50-new / 50-replay. The loader read 50 consecutive new batches from the shard-1 stream,
+then replayed those cached batches in the same order. Training loss fell and validation loss
+rose during replay; the curves moved closer when new data resumed. The resulting cycle of
+approximately 100 steps provided a test of whether an observable followed the replay state. Near
+the end of a base-stream epoch, a short block was replayed only for its actual cached length, so
+the local period could be shorter than 100 steps.
+Experiments E1, E3, and E4 used validation shards 2–10 and 6542; E2 used shards 3–10
+and 6542. These validation sets were therefore not identical. Screening compared the temporal
+responses of internal observables; loss curves identified the event within each run. In this appendix,
+a step counts completed optimizer updates. The centers 350 and 700 refer to screening windows,
+while actual epoch boundaries come from loader logs.
+B.2.2 Five observable-screening rules
+OPHIS records statistics of parameters, gradients, optimizer states, and update vectors, including
+their directional relationships (Yu et al., 2026). Candidates were scalar time series shared by
+the four runs. We excluded bookkeeping quantities such as data progress, learning-rate multipli-
+ers, throughput, and parameter counts, as well as some auxiliary fields used to construct other
+statistics. Window calculations used finite recorded values without interpolation.
+Let µ(X) and σ(X) denote the mean and population standard deviation of the recorded values
+in X, let X ⊔ Y concatenate both collections, and set ε = 10−12. To compare windows or runs
+with different scales, we used
+D(X, Y ) = |µ(X) − µ(Y )| max{σ(X ⊔ Y ), 0.05|µ(X ⊔ Y )|, ε} . (3)
+For a local event compared with a neighboring baseline B, we used
+H(X, B) = |µ(X) − µ(B)| max{σ(X ⊔ B), 0.05|µ(B)|, ε} . (4)
+The windows were W = [325, 375], L = [255, 315], R = [385, 445], and the later E2 window W ′ =
+[675, 725]. Write Xr(W ) for the values recorded in window W of experiment r ∈{E1, E2, E3, E4}.
+C1: a within-run change across replay states. Compare E2 near steps 350 and 700:
+C1 = D
+ 
+XE2(W ), XE2(W ′)  ≥ 0.5. (5)
+The early window is within the first traversal; the later one covers the onset of replay. This rule
+retains curves that differ across these states.
+C2: a cross-run difference at the same training time. Compare E1 and E2 near step 350:
+C2 = D
+ 
+XE1(W ), XE2(W )
+
+≥ 0.5. (6)
+The runs have the same elapsed optimizer steps and learning-rate schedule, but only E1 has
+entered replay.
+18 / 42
+September 26, 2026
+100 400 700 1000
+Optimizer step
+0
+2
+4
+6Loss (nats/token)
+(a) E1: one-shard replay
+100 400 700 1000
+Optimizer step
+0
+2
+4
+6Loss (nats/token)
+(b) E2: two-shard replay
+100 400 700 1000
+Optimizer step
+0
+2
+4
+6Loss (nats/token)
+(c) E3: replacement sampling
+100 200 300 400 500 600
+Optimizer step
+0
+2
+4
+6Loss (nats/token)
+(d) E4: 50 new / 50 replay
+Training
+Validation
+Screening window
+Replay block (E4)
+Epoch boundary
+Figure 11: Four data-reuse controls (E1–E4) in the discovery setting, each with seed 42 and 1000 updates.
+Blue solid and orange dashed curves show training and validation cross-entropy. Gray bands mark 350 ± 25
+and, for E2, 700 ± 25; vertical dashed lines mark logged epoch boundaries. E4 shows steps 100–600,
+with replay blocks shaded orange; the other panels show steps 100–1000. Training losses are unsmoothed.
+Validation uses four successive held-out batches every five steps, with the latest value carried forward for
+display.
+19 / 42
+September 26, 2026
+C3: a boundary event stronger than random repetition. For each run, define
+Er = H
+ 
+Xr(W ), Xr(L) ⊔ Xr(R)
+
+. (7)
+Require
+C3 = max(0, EE1 − EE3) ≥ 0.5. (8)
+This retains candidates whose local E1 event exceeds the change at the same time under random
+repetition in E3.
+C4: agreement with the imposed replay period. Within the first 700 steps of E4, pair all
+recorded values separated by exactly 100 steps. Let U, V be the paired columns and ρ100 their
+Pearson correlation. Define
+a = min{σ(U ), σ(V )} max{σ(U ⊔ V ), ε} , C4 = max(0, ρ100) min(1, a) ≥ 0.15. (9)
+Only pairs with t ≥ 1 and t + 100 ≤ 700 are used. The score is zero when fewer than ten pairs
+are available.
+C5: a center window distinct from both neighbors. Require the E1 center to differ from
+both the preceding and following windows:
+C5 = min
+(
+H
+ 
+XE1(W ), XE1(L)
+
+,
+H
+ 
+XE1(W ), XE1(R)
+
+)
+≥ 0.5. (10)
+Taking the smaller deviation rejects curves that differ on only one side.
+A candidate had to pass all five thresholds. For manual-review ordering, the script saturated
+each score as qk = Ck/(1 + Ck) and ranked candidates by
+S = 100
+
+0.7 min
+k
+qk + 0.3 meank qk
+
+. (11)
+The windows and thresholds were exploratory heuristics. These scores narrowed the set for in-
+spection; they were not significance tests or causal evidence.
+B.2.3 Manual inspection and component removal
+Curves that were identical across the four runs, or differed only by a fixed scale factor, were merged.
+Representative statistics were chosen for clear parameter-group attribution and interpretability.
+Manual inspection of the remaining small set highlighted the n-gram table’s update magnitude and
+update–parameter direction relationship. The update magnitude rose after replay began in E1,
+shifted later in E2, and followed the alternation between new and replayed data in E4 (Figure 12).
+Code inspection confirmed that this logged parameter group consisted of the bigram and trigram
+value-embedding lookup tables. The n-gram pathway therefore became the main candidate for
+component intervention.
+We then trained the full model and a model with the bigram/trigram value pathways disabled
+under the same single-shard sequential-replay setting, 1000-step budget, and seed. Unigram value
+embeddings were retained. The full model forked sharply after replay began. Disabling the two
+higher-order pathways removed this pattern, and validation loss continued to improve in later
+epochs (Figure 13). Final validation BPB was 1.6769 for the full model and 1.0768 for the
+intervention. This supports a causal role for the n-gram pathway in this configuration.
+20 / 42
+September 26, 2026
+Figure 12: Two representative n-gram observables. The top row shows the RMS magnitude of the
+RMSProp update vector; the bottom row shows its cosine similarity with the parameter vector. Columns
+correspond to E1–E4 from left to right. Shading and boundaries follow Figure 11. Each panel uses its own
+visible vertical range. Unsmoothed curves are used to compare event timing and shape.
+100 400 700 1000
+Optimizer step
+0
+2
+4
+6Loss (nats/token)
+(a) Full discovery model
+100 400 700 1000
+Optimizer step
+(b) Bigram/trigram disabled
+Training Validation Epoch boundary
+Figure 13: Component removal in the discovery setting. Left: the full model. Right: bigram and trigram
+value pathways disabled, with unigram value embeddings retained. Both runs use shard-1 sequential replay,
+seed 42, and 1000 updates; the axes are shared. Blue solid curves show raw training cross-entropy. Orange
+dashed curves show validation cross-entropy on four successive held-out batches every 50 steps, carried
+forward between evaluations. Vertical dashed lines mark replay boundaries at steps 338 and 687.
+21 / 42
+September 26, 2026
+C. Minimal Setting, Parameter Choices, and Measurement Conventions
+This appendix specifies the minimal setting used to reproduce and study forking after the discovery-
+stage localization in Appendix B. We first describe the fixed architecture and data protocol, then
+document the optimization choices and their supporting experiments, followed by measurement
+and numerical conventions.
+C.1 Architecture and fixed experimental settings
+We use a vanilla NanoGPT Transformer (Karpathy, 2022) with full causal attention, learned
+absolute position embeddings, pre-LayerNorm blocks, and tied token and output embeddings.
+Table 2 records the default configuration. The model retains the discovery setting’s depth, hidden
+width, head count, vocabulary size, sequence length, and batch size, while replacing its specialized
+architecture with standard Transformer blocks. These dimensions are held fixed to keep the
+comparisons controlled; they were not selected by an architecture search for the largest gap.
+Table 2: Default architecture and data settings for the minimal experiments. A listed quantity changes
+only in experiments that explicitly vary it. Optimization settings and their selection evidence are given in
+Appendix C.2.
+Component Configuration
+Attention backbone 8 layers; hidden width 768; 6 heads of dimension 128; full causal attention in
+every layer.
+Feed-forward blocks Two linear layers with a 4× expansion to width 3072 and a GELU activation.
+Normalization and posi-
+tions
+Pre-LayerNorm in each block and a final LayerNorm, ϵ = 10−5; learned
+absolute position embeddings.
+Embeddings and regular-
+ization
+Vocabulary 8192; tied token/output weights; dropout 0. Attention and MLP
+linear layers and LayerNorm include biases; the output head does not.
+N-gram memory One 220 × 768 hash table per order, bigram and trigram; full-width lookup
+vectors added at the input. No extra unigram or fourgram memory, gates, or
+multi-hash concatenation.
+Sequence and batch 2048 prediction positions per sequence; 72 sequences per update; 147,456
+prediction tokens; one device batch per update.
+Training data and bud-
+get
+Shard 1 in a fixed replay order; 337 updates per pass. The initial diagnostic
+budget is 1000 updates; extended comparisons commonly use 2000.
+Validation pool Eligible shards 2–10 and 6542, disjoint from training. The first four batches
+of shard 2 form the fixed pool: 589,824 prediction positions.
+Seeds and evaluation Default model and data seed 42; seeds 43 and 44 where reported. Main loss
+and frequency measurements every 10 steps unless stated otherwise.
+Why simplify the memory pathway? The discovery model distributes gated, multi-hash
+lookup tables across attention value branches. The minimal model instead adds one full-width
+vector per n-gram order directly to the token representation. This makes the memory pathway easy
+to remove or change while keeping the backbone fixed. Bigram and trigram tables retain the two
+components identified in Appendix B.2; separate experiments disable either or both. The input
+route is the default, with value and attention-output injection tested as alternatives in Section 2.2.
+The default 220 rows per table provides a common reference for comparisons; the capacity sweep
+varies this quantity explicitly. Here clean table denotes the single-table implementation, not a
+guarantee of collision-free lookup.
+Why fix the data and replay budget? A single shard permits several complete passes within
+a short run, making the onset and subsequent growth of forking observable. Keeping the tokenizer,
+sequence length, and batch size fixed preserves the token and context definitions and the number
+of prediction tokens per update. The 1000-step screen spans nearly three passes; 2000-step runs
+examine continued replay. Reusing the same held-out batches keeps validation-sample changes
+22 / 42
+September 26, 2026
+out of the measured trajectory. Seed 42 is the default reference; additional seeds quantify training-
+seed variation only where they were actually run. The model dimensions, batch size, table size,
+and default seed are fixed experimental choices, rather than claims of individually optimal hyper-
+parameters.
+C.2 Selecting the controlled optimization setting
+After localizing the n-gram pathway, we selected the controlled optimization setting in the vanilla
+architecture of Section 2.2. These screens targeted a clear replay gap within a short budget; they
+were not validation-loss optimization. The screens use the protocol in Table 2: input injection,
+clean 220-row bigram and trigram tables, shard-1 replay, fixed validation, BF16, and seed 42.
+The backbone uses AdamW (β1, β2) = (0.8, 0.95) with weight decay 0.1; tables use bias-corrected
+RMSProp (0, 0.99) with no weight decay. Both learning rates warm up for 100 steps from 0.25×
+to their maxima and then remain constant. The selected maxima are ηB = 6 × 10−4 and ηT =
+128ηB = 0.0768.
+6 ⋅ 10−5 3 ⋅ 10−4 6 ⋅ 10−4 2 ⋅ 10−3 4 ⋅ 10−3
+backbone LR ηB
+0
+2
+4
+6gap at step 2000 (nats)
+0.0006
+(a)
+raw gap
+net gap
+0.5 2 8 32 128 512
+table LR multiplier sT
+2
+4
+6gap (nats)
+128 ×(b) step 1000
+step 2000
+0.95 0.98 0.99 0.995 0.999
+table RMSProp β2
+1.2
+1.4
+1.6
+1.8gap at step 1000 (nats)
+0.99(c)
+0.1 0.25 0.5 none
+warmup start multiplier
+0.50
+0.75
+1.00
+1.25
+1.50gap at step 1000 (nats)
+no warmup
+0.25(d)
+Figure 14: Selection screens for the controlled optimization setting. (a) Backbone-rate sensitivity with
+the absolute table rate fixed at 0.0768; solid and dashed curves show raw and matched no-gram-subtracted
+gaps at step 2000. (b) Table-rate multiplier scan at steps 1000 and 2000. (c) Corrected RMSProp β2 sweep.
+(d) Warmup-start sweep; “none” removes warmup. Green vertical dotted lines mark the values adopted for
+the controlled setting: backbone learning rate 0.0006, table-rate multiplier 128×, RMSProp β2 = 0.99, and
+warmup-start multiplier 0.25.
+The initial backbone screen compared 4 × 10−4, 6 × 10−4, and 4 × 10−3 at a fixed 2× table
+multiplier; their step-1000 gaps were 1.187, 1.534, and 0.060. Because the absolute table rate
+changed too, that screen did not isolate the backbone rate. Panel (a) is a later check holding the
+absolute table rate fixed; 6×10−4 lies in a broad large-gap regime, whereas 4×10−3 underfits. The
+table scan reaches G1000 = 2.732 at 128×, within a broad high-gap range. At 2×, the corrected
+β2 sweep spans 0.95–0.999; 0.99 is the standard value, not the gap maximum. The 0.25 warmup
+start is near neighboring starts, whereas removing warmup changes the trajectory substantially.
+23 / 42
+September 26, 2026
+Scope and provenance. Screens use seed 42 unless stated otherwise. Discovery-stage configu-
+rations and incomplete runs are excluded.
+C.3 Loss and frequency measurements
+The discovery-stage configuration in Appendix B.1 and the controlled setting in Section 2.2 should
+be distinguished. They use different optimizers and injection implementations. Frequencies F (i)
+refer to counts in a single unrepeated training corpus, even when that corpus is consumed many
+times.
+For online curves, the training loss is obtained from the training forward pass before the corre-
+sponding update, while validation can be evaluated after that update. A fixed-probe gap instead
+compares fixed training and validation batches evaluated at the same checkpoint:
+Gprobe(t) = Lval,probe(t) − Ltrain,probe(t). (12)
+Where a matched no-gram control is subtracted, we explicitly use
+Gnet(t) = Gngram(t) − Gnogram(t). (13)
+Cross-entropy values are in nats unless stated otherwise. BPB is the original search metric and
+should not be numerically equated with token cross-entropy.
+C.4 Numerical precision and implementation
+The main setting uses BF16 autocast for forward computation. Model weights, n-gram table
+parameters, and optimizer states remain in FP32. Cross-entropy is computed from FP32 log-
+its; per-token losses are returned in FP32 and accumulated in FP64 for frequency-conditioned
+diagnostic statistics. The current diagnostic forwards use the same BF16 convention as the main
+evaluation. Earlier diagnostic runs that used FP32 forwards retain their recorded precision setting.
+Asynchronous aggregation changes execution, not the metric definitions.
+FP8 was not used as the baseline. In a setting-validation test, simply selecting float8_e4m3fn
+in CUDA autocast did not work on the current eager nn.Linear/addmm path. FP8 training
+requires a dedicated implementation, such as scaled matrix multiplication or Transformer Engine,
+together with explicit scaling policies for activations, weights, and gradients. Precision boundaries
+would also have to be specified separately for lookup tables, attention, MLPs, logit projection,
+table optimization, and diagnostics.
+A historical matched-hyperparameter comparison on an H200 found BF16 approximately 5.3
+times faster per step than FP32. At 1000 steps, the reported raw gaps were 0.825 for BF16 and
+0.858 for FP32, with similar trajectories. This check supported the conclusion that the numerical
+format did not remove forking in that setting; it is not a substitute for the evidence from the
+current main runs. The default convention remains BF16 forward computation, FP32 weights
+and optimizer states, and no torch.compile. Any future FP8 comparison should report stability,
+loss, gap, margins, throughput, and memory use separately.
+D. Full Intervention and Replay Curves
+Figure 15 and Table 3 summarize the main intervention evidence. Each intervention addresses
+a different part of the proposed pathway: context-dependent reads, stable hash assignment, ta-
+ble writing, or backbone adaptation. Interpretations are restricted to the tested thresholds and
+measurement windows.
+Section 3.2 reports low-frequency masking and table freezing; this appendix gives the full set.
+Frequency masking sets the retrieved embedding to zero for contexts in a chosen count range and
+tests which contexts’ reads carry the gap. Hash reseeding replaces the context-to-row mapping
+while keeping the table weights and optimizer state, so rows written in earlier passes no longer
+serve the same contexts; it tests whether the gap needs a stable key for each context across passes.
+Freezing the table or the backbone stops one of the two update paths and tests which one drives
+the growth after the first pass.
+24 / 42
+September 26, 2026
+All runs in Figure 15 use the both-table input-injection model with table learning rate 128× the
+backbone rate, seed 42, and 1000 updates on the fixed single-shard corpus (337 updates per pass).
+Raw gap is the fixed-validation loss minus the online loss of the current training batch; training
+loss is recorded before the update and validation loss after it. Net gap subtracts the gap of a
+separately trained no-gram model at the same step. Every intervention takes effect at step 338,
+the first update after the replay boundary at step 337; the twice-reseeded arm is reseeded again
+at step 675, after the second boundary. At step 1000 the control has raw gap 2.724. Reseeding at
+both boundaries reduces it to 0.069: training loss rises to 4.304 and validation loss falls to 4.373,
+which is still above the 4.119 reached by F ≤ 8 masking. A single reseed at step 338 leaves 1.354.
+After a transient spike at the reseed, its gap stays near zero for the rest of the second pass and
+grows again in the third, when contexts return to rows written under the new mapping. Freezing
+the backbone gives 1.230. Freezing the table gives 3.452, above the control, and its validation loss
+is also higher (5.563 versus 5.298).
+optimizer step
+2
+3
+4
+5
+6
+7loss (nats)
+a  Online train
+optimizer step
+4
+5
+6
+7
+8loss (nats)
+b  Fixed validation
+0 200 400 600 800 1000
+optimizer step
+0
+1
+2
+3val minus train (nats)
+c  Raw gap
+0 200 400 600 800 1000
+optimizer step
+0
+1
+2
+3minus no-gram gap (nats)
+d  Net gap
+Control
+Mask F ≤ 8
+Mask F ≥ 200
+Reseed once
+Reseed twice
+Freeze table
+Freeze backbone
+Figure 15: Training, validation, and gap trajectories for the component interventions (seed 42, logged
+every 10 steps). Net gap subtracts the no-gram model at matching steps; dotted lines mark the replay
+boundaries at steps 337 and 674. The hash-reseeding conditions change the context-to-row mapping while
+retaining table weights and optimizer state, either once at step 338 or at steps 338 and 675. The twice-
+reseeded arm ends with raw gap 0.069.
+Figure 16 varies the masking threshold. High-frequency masking removes the reads of contexts
+with F ≥ t for 14 thresholds from t = 1 to t = 12800; low-frequency masking removes reads with
+F ≤ t for t ∈{1, 2, 4, 8}. Both start at step 338 and apply in training and evaluation. High-
+frequency masking never masks novel contexts (F = 0), whereas low-frequency masking always
+does. At step 1000, F ≤ 8 gives raw gap 0.765 and validation loss 4.119. For t ≥ 50, high-
+frequency masking leaves the raw gap between 2.72 and 2.82, close to the control, and validation
+25 / 42
+September 26, 2026
+Table 3: Intervention summary across comparisons, not a list of endpoints for Figure 15. Raw gaps and
+relative reductions have different denominators. All runs use input injection, table LR 128×, and seed 42;
+each row states its budget.
+Condition Intervention Reported observation
+No-gram Remove the n-gram module Raw gap 0.233 at step 2000; ordinary train–
+validation differences remain.
+N-gram Input injection; table LR 128× Raw gap 5.676 at step 2000, with replay-
+related steps.
+Low-frequency
+mask
+Mask low-count reads in training
+and evaluation
+F ≤ 8 removes about 72% of net gap at step
+1000; higher thresholds further reduce it (raw
+gap 0.101 at F ≤ 200).
+High-frequency
+mask
+Mask high-count reads F ≥ 200 leaves the step-1000 raw gap at
+2.824 (control 2.724), a much smaller change
+than low-frequency masking.
+Hash reseed Change context-to-row mapping at
+each replay boundary; retain param-
+eters and optimizer
+Raw gap 0.069 at step 1000 when reseeded
+at steps 338 and 675 (1.354 with one reseed);
+substantial suppression of replay accumula-
+tion.
+Freeze table Stop table updates at step 675 94% of the control gap remains at step 2022
+(5.386 versus 5.733) and 72% after ten passes;
+the gap keeps growing, more slowly than in
+control. Frozen at step 338, the step-1000
+gap is 3.452.
+Freeze backbone Stop backbone updates at step 338 Smaller second-pass gap (0.81 versus 1.19 at
+step 670); little further growth in epoch 3
+(1.230 at step 1000).
+loss between 5.29 and 6.54, against 5.30 for the control; F ≥ 200 gives 2.824 and 6.056. Masking
+every seen context (F ≥ 1) lowers the raw gap to 1.927, but validation loss remains 5.794.
+100 101 102 103 104
+frequency threshold t
+1.0
+1.5
+2.0
+2.5gap (nats)
+a  Raw gap
+Mask high F ≥ t
+Mask low F ≤ t
+100 101 102 103 104
+frequency threshold t
+4.0
+4.5
+5.0
+5.5
+6.0
+6.5validation CE (nats)
+b  Absolute validation loss
+Figure 16: Frequency-threshold scans at step 1000 (seed 42): (a) raw gap and (b) fixed-validation loss.
+High masking uses F ≥ t and low masking F ≤ t. Each point is one run; lines are visual guides.
+Figure 17 extends replay to 20 passes (6740 updates) for the trigram-only, both-table, and
+no-gram models, with validation measured at every boundary. At epoch 20 the raw gaps are
+15.552, 12.674, and 1.012, and the validation losses are 16.103, 12.779, and 3.564. The no-gram
+model also overfits slowly: its validation loss is lowest at epoch 7 (3.31) and rises afterwards. The
+trigram-only net gap grows approximately linearly over passes 5–20, with a slope of 0.664 per pass
+and R2 = 0.998. The same epoch-end gaps appear in Figure 6b. In the 2000-step n-gram run
+of Table 3, boundary jumps account for approximately 28% of the gap accumulated over passes
+2–6, and their share decreases over passes. This motivates a dynamical account that includes
+26 / 42
+September 26, 2026
+within-pass changes, rather than attributing all damage to an instantaneous epoch transition. A
+finite-window linear fit does not establish unbounded long-run growth.
+1 5 10 15 20
+completed replay epochs
+0
+5
+10
+15gap (nats)
+a  Raw gap
+1 5 10 15 20
+completed replay epochs
+0
+5
+10
+15minus no-gram (nats)
+b  Net gap
+1 5 10 15 20
+completed replay epochs
+5.0
+7.5
+10.0
+12.5
+15.0validation CE (nats)
+c  Absolute validation
+Trigram only Both tables No-gram
+Figure 17: Epoch-end raw gap, net gap, and absolute fixed-validation loss for trigram-only, both-table,
+and no-gram models (20 epochs, seed 42). Net gap subtracts the no-gram model at each boundary.
+A reduced gap must be distinguished from improved validation performance: increasing training
+loss can shrink the difference without repairing generalization. Likewise, a gap that survives
+table freezing does not imply that all relevant memory is stored in the table. In the 2000-step
+comparison of Table 3, validation loss is approximately 6.95 with n-gram memory and 3.34 without
+it. Figure 18 compares absolute validation changes relative to the no-gram baseline. In this regime,
+the additional memory does not provide a net generalization benefit.
+Figure 18 also tests two constraints over 2000 updates (six passes) for each injection route:
+masking reads with F ≤ 8 from the first step, and reseeding the hash at every replay boundary.
+With input injection neither constraint reaches the no-gram validation loss. At step 2000 the
+excess is 3.58 nats without a constraint, 1.33 with masking, and 0.81 with reseeding, and each
+reseed causes a transient validation spike of roughly 2–3 nats. With value or attention-output
+injection, reseeding ends slightly below the no-gram model (by 0.13 and 0.11 nats), while masking
+stays above it by 2.67 and 1.23 nats.
+Figure 18: Validation-loss differences relative to the no-gram baseline for unconstrained tables, masking
+of F ≤ 8 reads from the start, and hash reseeding at every replay boundary (both tables, 2000 updates,
+seed 42). These comparisons delimit the benefit of memory in the measured replay regime; they do not
+establish that n-gram memory should only be used as a short-term cache.
+Low-frequency masking and reseeding are mechanism-motivated interventions, but their prac-
+tical value also depends on preserved training benefits and additional cost. The choice between
+refreshing memory, retaining it, or protecting selected keys requires evidence under the intended
+data coverage and training history.
+27 / 42
+September 26, 2026
+E. Mathematical Derivations and Model Tests
+E.1 Conditional continuation tails and the novel-continuation rate
+For a context ci with Fi = F , let yi,(r) denote the r-th most likely continuation and pi,(r) its true
+conditional probability. Model the observed continuations Yi,1, . . . , Yi,F as independent draws,
+with counts ni,(r)(F ) = #{k ∈{1, . . . , F } : Yi,k = yi,(r)}. The novel-continuation rate fi(F ) and
+its expectation under this sampling model are
+fi(F ) =
+X
+r
+pi,(r)1
+
+ni,(r)(F ) = 0
+
+, E[fi(F )] =
+X
+r
+pi,(r)(1 − pi,(r))F . (14)
+Assume a conditional tail pi,(r) ∼ Air−s with s > 1. For large F within the tail’s scaling range,
+before finite-vocabulary effects become significant, the dominant probabilities are of order 1/F .
+Approximating (1 − pi,(r))F by e−F pi,(r) and the rank sum by an integral then gives (Gnedin et al.,
+2007)
+E[fi(F )] ∼
+Z ∞
+1
+Air−se−F Air−s dr
+∼ A1/s i
+s Γ
+
+1 − 1 s  F −(1−1/s)
+∝ F −α, α = 1 − 1 s .
+(15)
+This provides a conditional explanation of the empirical scaling in Section 4.1. Finite vocabulary
+limits the power-law regime to an intermediate range. Heterogeneity across contexts may alter
+the observed effective exponent.
+E.2 Crowding-out within a context subspace
+Fix a context ci, and let av be the logit of a continuation v. Partition the vocabulary into the
+continuations of ci seen in training (S), those that only occur in validation (V), and the rest. With
+probability pv = softmax av, one can idealize the per-epoch gradient update on a training target
+C ∈S by
+a(t+1) v − a(t) v = −η ∂ℓ(t) C
+∂a(t) v = −η
+
+p(t) v − 1[v = C]  , η > 0, (16)
+where the training loss is ℓ(t) C = − ln p(t) C . a(t) C is raised by η(1−p(t) C ) and every other logit is lowered
+by ηp(t) v . For any u /∈S, the ratio z(t) = p(t) C /p(t) u satisfies
+z(t + 1) = z(t) exp
+h
+η
+
+1 − p(t) C + p(t) u i > z(t). (17)
+Therefore, under repeated updates on the same context and seen target, the probability ratio of the
+seen continuation C relative to any unseen continuation u increase. In particular, validation-only
+continuations u ∈V become progressively less probable relative to C. This provides an idealized
+mechanistic explanation for the crowding-out effect described in Section 4.2.
+E.3 From novel continuations to the frequency law
+This subsection derives the aﬀine relation of Section 4.1 (Equation (1)). Fix a training step t
+and group prediction positions by the training count F ≥ 1 of their context. Within a frequency
+bin, let f (F ) be the fraction of validation positions whose true continuation never followed that
+context in training. The token itself may be common; what training never showed is the context–
+continuation pair. The gap splits exactly into two terms:
+gapt(F ) = f (F )Dt(F ) +
+ 
+1 − f (F )
+
+St(F ),
+Dt(F ) = ℓval novel,t(F ) − ℓtr t (F ), St(F ) = ℓval seen,t(F ) − ℓtr t (F ). (18)
+28 / 42
+September 26, 2026
+Here Dt is the excess loss of novel continuations over the training loss (the novel-continuation
+penalty of Section 4.2) and St is the corresponding seen term; both compare a validation loss with
+the same online training loss. All three losses are bin means at the same logged step and are not
+matched context by context. Coverage sets the mixture weights, and the model determines the
+two loss differences.
+If both differences vary little with F , the decomposition is approximately aﬀine in the novel
+fraction:
+gapt(F ) ≈ Atf (F ) + Bt. (19)
+In the constant-penalty approximation of Equation (1), At = at − bt and Bt = bt. When the
+seen term is also negligible, it reduces to gapt(F ) ≈ Dtf (F ): the gap is the fraction of positions
+exposed to crowding-out times their loss penalty. The aﬀine relation describes the measured bins
+well (Figure 19b,c). Its intercept Bt need not equal the seen term, because frequency-dependent
+components can also produce a close fit (Appendix E.6).
+Good–Turing estimation connects the missing continuation mass to singleton counts in the
+corpus (Appendix E.4). For a fixed context with a conditional tail pi,(r) ∼ Air−s, the expected
+missing mass decays as F −(1−1/s) over an intermediate range (Equation (15)), which gives f a
+slow, approximately power-law decay. Pooling heterogeneous contexts and a nonzero intercept
+both change the slope that the gap inherits (Equation (25)).
+0.00 0.25 0.50 0.75
+Measured novel fraction
+0.0
+0.2
+0.4
+0.6
+0.8GT estimate (training counts)
+(a) Coverage from counts
+Equality
+bigram
+trigram
+0.2 0.4 0.6 0.8
+Measured novel fraction
+0
+2
+4
+6
+8
+10Online gap (nats)
+(b) Bigram contexts
+Step
+No-gram, 1000
+670
+1000
+1340
+2000
+0.2 0.4 0.6 0.8
+Measured novel fraction
+0
+2
+4
+6Online gap (nats)
+(c) Trigram contexts
+Step
+No-gram, 1000
+670
+1000
+1340
+2000
+Figure 19: Coverage and the gap. (a) Good–Turing estimate from training counts (Equation (23)) versus
+the measured novel fraction; dashed line: equality. (b,c) Online gap versus measured novel fraction with
+aﬀine fits at steps 670, 1000, 1340 and 2000; grey crosses show the no-gram control at step 1000. Points
+are frequency bins; bars show standard deviations across seeds 42, 43 and 44.
+E.4 Good–Turing estimation and continuation coverage
+Good–Turing estimation relates unseen probability mass to observed singletons (Good, 1953; Gale
+and Sampson, 1995). For context i, let piy be its continuation distribution and mi(F ) = P y piy(1−
+piy)F its expected missing mass after F independent draws; this is the expected novel-continuation
+rate E[fi(F )] that Equation (15) approximates. If Ki,1(k) counts continuation types occurring
+exactly once in k draws, then
+EKi,1(F + 1)
+F + 1 =
+X
+y
+piy(1 − piy)F = mi(F ). (20)
+This is an expectation identity for a fixed context. The unshifted ratio Ki,1(F )/F has expectation
+mi(F − 1) and equals one at F = 1 by construction. Pooling the contexts observed F times
+requires a model of how context counts arise, given next.
+29 / 42
+September 26, 2026
+Heterogeneous contexts and token weighting. Assume training context counts Ni are
+Poisson with means λi = T qi, continuations are conditionally independent, and an independent
+validation token has context distribution qi and the same conditional probabilities piy. Write
+πF (λ) = e−λλF /F !. Conditional on the validation context having training count F , its population
+novelty probability is
+f⋆(F ) =
+P
+i qiπF (λi)mi(F )P
+i qiπF (λi) . (21)
+Define n(F ) = P i 1[Ni = F ] and N1(F ) = P i 1[Ni = F ]Ki,1(F ). Using (F + 1)πF +1(λ) = λπF (λ)
+gives
+EN1(F + 1) = T
+X
+i
+qiπF (λi)mi(F ),
+(F + 1)En(F + 1) = T
+X
+i
+qiπF (λi),
+f⋆(F ) = EN1(F + 1) (F + 1)En(F + 1) .
+(22)
+This is a ratio of expectations under the sampling model; the corresponding ratio of observed
+counts is a plug-in estimate of it. For a bin B of exact counts, the train-only estimator is
+bfGT(B) =
+P
+F ∈B N1(F + 1)P
+F ∈B (F + 1)n(F + 1) . (23)
+Its pooling weights use training counts only, so the estimate uses no validation data.
+Corpus check. We count contexts in training shard 1 (49,716,936 tokens) and measure novelty
+directly on 49,102,848 prediction positions of held-out shard 2. Training counts are taken over
+the concatenated token stream; validation contexts follow the model’s 2049-token chunks. In the
+18 frequency bins with 1 ≤ F ≤ 1000, Equation (23) gives 0.870–0.885 times the measured novel
+fraction for bigram contexts and 0.857–0.937 for trigram contexts, with no rescaling fitted on
+validation data (Figure 19a). At F = 1 the measured novel fractions are 0.790 (bigram) and 0.780
+(trigram), against estimates of 0.699 and 0.669. The estimator therefore tracks the frequency
+dependence of novelty closely but underestimates its level. A similar underestimate appears when
+the training shard itself is split in two, so a shift between the training and validation shards is not
+its only source; natural text also departs from the Poisson and independence assumptions.
+E.5 Position-class decomposition of the excess validation loss
+Table 4 decomposes the both-table model’s excess validation loss over the no-gram control (seed 42,
+step 1000) by whether the true continuation followed its context in the training shard. Contexts
+are counted at bigram or trigram granularity; novel includes positions whose context itself is
+absent from training (F = 0). The 589,248 classified positions are the 589,824 fixed validation
+positions minus the first two predictions in each of the 288 validation sequences. Probabilities in
+these checkpoint probes are floored at 5.96 × 10−8, so the losses are censored.
+Table 4: Share of the step-1000 excess validation loss (1.675 nats per position, 589,248 positions) carried
+by each position class. Signed contributions sum to the total within either context granularity.
+context class share of positions share of excess loss
+bigram novel continuation 31.26% 72.45%
+bigram seen continuation 68.74% 27.55%
+trigram novel continuation 65.67% 102.02%
+trigram seen continuation 34.33% −2.02%
+The trigram novel share exceeds 100% because the seen class contributes slightly negatively:
+on continuations seen after their trigram context, the both-table model has lower validation loss
+30 / 42
+September 26, 2026
+than the control. These shares refer to the excess validation loss over the no-gram control, which
+differs from the within-model train–validation gap of Equation (18). In particular, they include
+the F = 0 positions, which the frequency-bin analysis excludes because no training counterpart
+exists.
+E.6 Tests of the coverage approximation
+Protocol. The online-gap tests use the both-table model and the no-gram control with seeds 42,
+43 and 44 in the standard input-injection setting: RMSProp tables without momentum, a table
+learning rate 128× the backbone’s, 220 rows per table, backbone learning rate 0.0006, and a 100-
+step warmup followed by a constant learning rate. Training replays shard 1; the fixed validation
+pool contains 589,824 positions from the first four batches of shard 2. The novel fraction of each
+bin is counted on the same validation positions that enter its loss. Training losses are recorded
+before the update and validation losses after it, at the same logged step.
+We use all 18 frequency bins with 1 ≤ F ≤ 1000; each has at least 300 training and validation
+tokens at the reported steps, and bins with negative gaps are kept. The bins are 1, 2, 3, 4, 5, 6–8, 9–
+12, 13–20, 21–30, 31–50, 51–75, 76–100, 101–150, 151–200, 201–300, 301–500, 501–750, 751–1000. Steps
+670, 1000, 1340 and 2000 lie near the ends of epochs 2, 3, 4 and 6. We fit the three-seed mean
+gap by least squares with equal weight per bin; the same held-out pool supplies f for all seeds.
+Figure 19 uses linear axes throughout and shows the no-gram comparison at step 1000.
+Power-law comparison. To compare the frequency dependence of gap and novelty, we fit
+log y = log c − γ log F with equal weight on the same 18 bins, representing each bin by the
+geometric mean of its endpoints. At step 1000 all three-seed mean gaps are positive, so no bins
+are removed for the log fit. Table 5 reports both branches. The bigram exponents are close,
+0.251 versus 0.229, whereas the trigram gap decays more steeply and departs more from a power
+law. These are finite-range descriptive fits, not universal corpus exponents; the conditional-tail
+argument in Equation (15) does not by itself fix the exponent of a cross-context fit.
+Table 5: Matched power-law fits at step 1000. Gap uses the three-seed mean; novelty is measured directly
+on the shared fixed validation pool. Both use the same frequency bins and equal-bin log–log regression.
+Context Gap exponent β R2 log Novelty exponent α R2 log
+Bigram 0.251 0.997 0.229 0.981
+Trigram 0.466 0.843 0.212 0.985
+Fit quality. For fits to the three-seed mean at the four reported steps, relative rms residuals
+are 3–8% for bigram and 3–11% for trigram contexts (Table 6). The intercept matters: at step
+2000 the bigram fit has Bt = 1.89 nats, and forcing the line through zero increases the rms error
+from 0.20 to 0.76 nats. The proportional form gapt ≈ Dtf therefore fits the later gap much less
+well than the aﬀine form.
+Weighting bins by validation tokens changes the relative rms to 3.3–10.5% (bigram) and 3.2–
+9.1% (trigram). The residuals are structured and larger than the seed-to-seed variation. A close
+aﬀine fit also does not require constant Dt and St: in a fixed-probe diagnostic of the seed-42
+both-table model at step 1000, the bigram fit has a negative intercept although every measured
+seen term is positive, because the frequency dependence of Dt and St compensates.
+Exact-count comparisons. Fixed-probe losses of the seed-42 both-table model at step 1000
+allow a comparison at each exact count F = 2, . . . , 8. We stratify contexts by their training
+singleton fraction into [0, .25), [.25, .5), [.5, .75) and [.75, 1] and keep cells with at least 200 training
+and validation positions. At bigram F = 4, the lowest and highest strata have f = 0.247 and
+0.795 and gaps of 3.234 and 6.013 nats. At trigram F = 4, the gap rises from 1.448 to 2.619 nats
+over the first three strata and falls slightly to 2.505 in the highest. At a fixed count, contexts
+31 / 42
+September 26, 2026
+Table 6: Online gap fit Atf (F ) + Bt to the three-seed mean over 18 bins with 1 ≤ F ≤ 1000. Coeﬀicients
+and rms errors are in nats; relative rms divides by the mean absolute bin gap. The holdout column fits
+alternating frequency bins and evaluates on the others.
+Context Step A B rms Relative Holdout
+Bigram 670 4.87 −0.48 0.137 8.2% 0.169
+1000 9.58 −0.53 0.233 6.3% 0.269
+1340 10.86 0.16 0.205 4.1% 0.228
+2000 10.90 1.89 0.202 3.0% 0.233
+Trigram 670 2.35 −0.50 0.063 10.7% 0.060
+1000 5.81 −1.11 0.155 9.9% 0.132
+1340 8.00 −1.31 0.172 7.2% 0.180
+2000 10.42 −0.79 0.129 3.2% 0.132
+with more singleton continuations therefore tend to have larger gaps. Singleton fraction is not
+randomized and also reflects conditional entropy. These probe losses use probabilities floored at
+5.96×10−8 (at most 1,094 zeros per array), so they are censored; the novelty counts are unaffected
+by the floor.
+Corrections to the leading power law. Writing Dt(F ) = at +δDt(F ) and St(F ) = bt +δSt(F )
+in the exact decomposition gives
+gapt(F ) = (at − bt)f (F ) + bt + f (F )δDt(F ) + [1 − f (F )]δSt(F ). (24)
+If f (F ) ≈ cF −α, the first term is a power law. The seen-term offset and the frequency-dependent
+remainder need not share its exponent or be small. These terms allow coverage to track the gap
+even when their fitted exponents differ.
+Effective exponent. If f (F ) = cF −α exactly and gap = Af + B with A and B fixed across F ,
+the local exponent of a positive gap is
+βeﬀ (F ) = − d log gap d log F = α Af (F ) Af (F ) + B . (25)
+It equals α only when the intercept is negligible; a positive intercept flattens the gap and a negative
+one steepens it. Because At and Bt change with training step (Table 6) and with table capacity,
+the observed gap exponent can change while the corpus stays fixed. These tests cover one corpus,
+optimizer and injection path, and within that setting support coverage as a contributor to the
+frequency dependence of the gap.
+F. Mechanistic Experiments and Diagnostics
+F.1 Replay sharpening and crowding-out
+The experiments in this section examine whether replay increasingly favors continuations observed
+in training, as proposed in Section 4.2. The temporal motivation is that the corpus remains fixed
+while the gap keeps growing. In the 20-epoch both-table experiment with seed 42, the total online
+gaps at the ends of epochs 1–4 are −0.062, 1.199, 2.730 and 3.917 nats. Their increments are
+comparable early in training and later decline, reaching 0.241 nats from epoch 19 to 20. This
+is a clue about the model’s response to replay, rather than evidence for a constant increase in
+novel-continuation loss.
+F.1.1 Experimental setup and primary observations
+We use checkpoint probes to examine individual continuation distributions and fixed-validation
+evaluation to measure their aggregate behavior. The diagnostics examine models with both bigram
+32 / 42
+September 26, 2026
+and trigram tables and, where available, a no-gram control. All runs discussed here use seed 42.
+A training epoch contains 337 optimizer updates; the five epoch-end checkpoints are at steps 337,
+674, 1011, 1348 and 1685. The input and aggregation conventions of each diagnostic are specified
+below.
+Aggregate validation diagnostics. Figure 9c uses full causal prefixes and position-weighted
+cross-entropy, comparing the original both-table checkpoints with a separately evaluated no-gram
+control at the same five epoch ends. Of 589,248 classified validation positions, 405,058 have a
+training-seen bigram context and continuation, and 158,790 have a training-seen context with
+a novel continuation; the remaining 25,400 positions have contexts absent from training and
+are excluded from the two curves. Over the first three epochs, seen-continuation cross-entropy
+falls from 4.3 to 2.8 nats for the control and stays near 3.4 for the both-table model. For novel
+continuations, the control improves from 6.9 to 5.6 nats, whereas the both-table model deteriorates
+from 7.5 to 9.0. This aggregate contrast supports a novel-continuation penalty under replay
+without implying that every individual context follows the same trajectory.
+Predictive entropy and cross-entropy come from a separate evaluation of another pair of seed-
+42 both-table and no-gram runs in the same setting, at step 1000, near the end of epoch 3. It
+uses all 589,824 fixed validation positions, including the 576 sequence-initial positions excluded
+from the classification above. At this checkpoint, the both-table model has entropy 2.93 nats and
+cross-entropy 5.26, compared with 3.59 and 3.58 for the control. The both-table model is thus
+more confident despite being less accurate, consistent with excessive concentration on a limited
+set of continuations (Carlsson et al., 2025). These full-prefix measurements and the context-
+only illustration use different inputs and estimands; they are not a matched per-example loss
+decomposition.
+Context-only continuation probabilities. Figure 21 compares the no-gram and both-table
+models on three contexts at the ends of epochs 1 and 5. After petting your, dog occurs once in
+training and ten times in the held-out recount, whereas cat occurs zero and four times, respec-
+tively. During replay, the both-table model assigns more probability to dog and less to the novel
+continuation cat; the no-gram model becomes more likely to predict both.
+Probe inputs and corpus membership. The inputs in Figure 21 contain BOS followed by
+exactly three context tokens. Probabilities use the full 8192-token softmax, and the named animals
+are single tokens under the training tokenizer. Blue marks continuations seen after that exact
+context in training, orange marks validation-only continuations, and grey marks continuations
+absent from both counted splits. Counts use training shard 1 and held-out shards 2–4, counting
+context–target pairs within 2049-token chunks. A blue token may also occur in validation, as its
+Val count shows. Colors and counts describe the corpus; the two points for a token are the model’s
+predictions for the same input at epochs 1 and 5. Others is defined in the caption.
+F.1.2 Additional contexts and heterogeneous trajectories
+Figure 20 follows one context, walk their dog, at each of five epoch ends, showing how its contin-
+uation probabilities evolve during replay. Figure 21 provides three further examples, comparing
+the no-gram and both-table models at epochs 1 and 5. The n-gram curves in Figure 9c use the
+same training run and checkpoints as Figure 20, but aggregate full-prefix validation losses across
+contexts.
+The selected petting your and introducing your contexts come from a cohort where dog follows
+the context in training and cat does not. Their checkpoint distributions illustrate suppression of
+an alternative continuation in the n-gram model alongside improvement for the no-gram control.
+The literal there is a query has both dog and cat in training; its measured trajectory need not
+match the schematic in Figure 8. These examples describe the response of the complete model
+and do not isolate the effect of training another context.
+33 / 42
+September 26, 2026
+1 2 3 4 5
+epoch
+0
+−5
+−10
+−15
+−20 log p
+down daily for Other
+Figure 20: Continuation probabilities for walk their dog over five replay epochs in the bigram-plus-trigram
+model (seed 42). Points mark the five epoch-end checkpoints (steps 337, 674, 1011, 1348 and 1685); higher
+log p means higher probability. Lines connect successive checkpoints. Blue marks down, observed once
+in training; orange marks daily and for, each observed once in the counted validation window and absent
+from training after this context. The input is the three context tokens without BOS, using the full 8192-
+token softmax. The grey Other line shows the log of the arithmetic mean of the top 20 remaining token
+probabilities, excluding down, daily and for and reselected at each checkpoint; this is not total remaining
+mass.
+34 / 42
+September 26, 2026
+dog cat fish horse bird others−16
+−12
+−8
+−4
+0
+log p (nats)
+1
+10
+0
+4
+0
+0
+0
+0
+0
+1
+—
+—
+Train
+Val
+(a)
+dog cat fish horse bird others−16
+−12
+−8
+−4
+0
+1
+10
+0
+4
+0
+0
+0
+0
+0
+1
+—
+—
+Train
+Val
+(b)
+dog cat fish horse bird others−16
+−12
+−8
+−4
+0
+log p (nats)
+3
+10
+0
+3
+0
+0
+0
+1
+0
+0
+—
+—
+Train
+Val
+(c)
+dog cat fish horse bird others−16
+−12
+−8
+−4
+0
+3
+10
+0
+3
+0
+0
+0
+1
+0
+0
+—
+—
+Train
+Val
+(d)
+dog cat fish horse bird others−16
+−12
+−8
+−4
+0
+log p (nats)
+1
+2
+2
+6
+1
+0
+1
+1
+1
+5
+—
+—
+Train
+Val
+(e)
+dog cat fish horse bird others−16
+−12
+−8
+−4
+0
+1
+2
+2
+6
+1
+0
+1
+1
+1
+5
+—
+—
+Train
+Val
+(f)
+No-gram N-gram (bigram + trigram)
+Prediction after "petting your ..."
+Prediction after "introducing your ..."
+Prediction after "there is a ..."
+Train-seen Val-only (novel) Neither Others (top-20)
+Epoch 1 Epoch 5
+Figure 21: Changes in continuation probability from epoch 1 to epoch 5. Rows show petting your,
+introducing your, and there is a; columns compare no-gram and bigram-plus-trigram memory. Open and
+filled points mark epochs 1 and 5 (steps 337 and 1685, seed 42); higher log p means higher probability.
+Connecting lines join endpoints, without implying monotonic change between them. Blue denotes train-
+seen continuations, orange validation-only (novel), and grey neither. The Train/Val rows give counts of each
+exact context–token pair in training shard 1 and held-out shards 2–4; they describe corpus membership,
+while points show model predictions. Each input is BOS plus three context tokens, using the full 8192-
+token softmax. Diamonds show the log of the arithmetic mean of the top 20 remaining token probabilities,
+excluding the named animals and reselected at each checkpoint; this is not total remaining mass.
+35 / 42
+September 26, 2026
+F.1.3 Variation across repeated runs
+Our training runs do not enforce deterministic floating-point execution, so fixing the seed does
+not ensure identical trajectories. In seed-42 reruns, training loss already differed by about 10−5
+nats at step 2. A repeated context-only probe of walk their dog, whose training continuation
+is down and whose validation continuations are daily and for, retained the overall decrease in
+training-continuation loss and increase in validation-continuation loss, but the intermediate token
+probabilities were not identical and included reversals. Small numerical differences can therefore
+accompany different trajectories for an individual continuation, even when the overall trend is
+preserved.
+F.2 Context locality under loss masking
+F.2.1 Experimental setup and original observations
+The experiment tests whether removing a context’s own training loss suppresses further gap growth
+while the remaining contexts continue training. The original diagnostic selects a random 2% of
+training trigram contexts (set A) and excludes next-token loss at their positions from the start of
+epoch 2 or 3. Input tokens and trainable parameters are retained, and the training loss is averaged
+over the remaining positions. A disjoint 2% of contexts (set B) serves as unmasked peers, and
+each intervention is paired with normal training from the same checkpoint.
+Figure 9a sums full-vocabulary softmax probabilities over training-seen or validation-only con-
+tinuations, then averages the resulting mass over fixed validation positions. Validation-only con-
+tinuations follow the context in fixed validation but not in training. The two supports need not
+exhaust the vocabulary, and their masses use separate vertical scales. Figure 9b shows the cohort’s
+mean fixed-probe gap, ¯ℓval,S − ¯ℓtr,S . Weighting each context by its validation-position share qi
+turns this into the cohort’s contribution to the total gap,
+CS =
+X
+i∈S
+qi
+¯ℓval,i − ¯ℓtr,i  , (26)
+which is about seventy times smaller because the cohort holds roughly 1.4% of the validation
+positions; the reconciliation below uses this weighted form.
+The four-epoch diagnostic uses seed 42. Its mass panel compares the both-table and no-gram
+models with masking from epoch 2, evaluated at steps 337, 674, 1011 and 1348, with 8,167 masked
+and 8,266 peer validation positions. The gap panel compares normal training with masking from
+epoch 2 or epoch 3 in the both-table model, plotting the mean fixed-probe gaps of the masked
+cohort and of its peers. Protocol differences from the separate one-epoch experiments are discussed
+below.
+In the displayed trajectories, the masked cohort’s mean gap largely stops growing after the
+intervention, while the peer and normal-training curves continue to rise. In the n-gram model,
+unmasked contexts gain train-seen mass from 0.43 to 0.69, while masked contexts change from 0.43
+to 0.40. The no-gram control gains train-seen mass with or without masking (0.22 → 0.39 masked,
+versus 0.41 unmasked at epoch 4), and its validation-only mass also increases (0.013 → 0.06).
+Removing a context’s own replay supervision stops further sharpening in that context, while the
+other contexts keep sharpening.
+F.2.2 Further analysis and interpretation
+Two separate one-epoch experiments examine whether stable average gap implies stable predictions
+for individual contexts. They sample 2% of exact training trigram contexts uniformly without
+replacement (selection seed 20260919). Of 379,789 selected contexts, 5,565 have fixed-validation
+support, covering 8,083 positions; a disjoint peer sample has 5,571 measurable contexts and 8,082
+positions. Losses preserve full causal prefixes and are recomputed at a common checkpoint over
+each context’s training and validation occurrences. We report the equally weighted mean of
+36 / 42
+September 26, 2026
+these per-context gaps; the separately computed contribution in Equation (26) instead uses qi =
+Nval,i/589,824, without renormalizing within a cohort.
+The epoch-2 experiment compares normal and masked training over steps 337–674; the epoch-3
+experiment makes the same comparison over steps 674–1011. Both use seed 42. Within each
+pair, the two conditions begin from the same checkpoint and retain the original batch-token loss
+denominator. These are separate experiments, not segments of the four-epoch trajectories in
+Figure 9. Their settings follow Appendix C, with two 220-row tables, backbone LR 0.0006 and
+RMSProp table LR 0.0768.
+For epoch 2, the selected contexts’ mean gap increases by 1.018 nats under normal training
+and by only 0.007 with masking; the peer increments remain 0.997 and 0.998. For epoch 3, the
+corresponding selected-context changes are 0.869 and −0.065 nats, while the peer changes are
+0.859 and 0.856. These comparisons support suppression of average additional gap accumulation.
+The masked gap can still rise temporarily within an epoch, and its pre-existing value does not
+disappear.
+Average stability does not imply that individual predictions remain fixed. In the masked epoch-
+3 run, mean training and validation losses both increase, by 0.445 and 0.380 nats. Their similar
+changes produce the small net gap change. The mean absolute per-context gap change is 0.710
+nats in epoch 2 and 0.737 in epoch 3, much larger than the signed averages; individual contexts
+move in both directions. Changes also vary across frequency groups, with sparse support at
+high frequencies. Shared-backbone updates still move individual masked contexts, but they shift
+training and validation losses together, so the average gap of the masked cohort stays flat.
+A variant of the intervention masks 2% of trigram-table rows instead of context types. In a seed-
+42 comparison with masking starting from epoch 2, the online masked-cohort gap contribution is
+0.0353 nats at step 670, versus 0.0247 under normal training. With masking from step 675, the
+corresponding contributions are 0.0551 versus 0.0492 at step 790. These quantities use the online
+training mean, whereas the figure and paired analyses use fixed probes. Under fixed replay, a
+single online value depends on where the logged window falls within the epoch, so we also average
+the online contribution over each epoch, omitting short boundary windows. In the four-epoch
+runs of Figure 9, this epoch mean for the masked cohort is 0.0094, 0.0076 and 0.0059 nats over
+epochs 2–4 when masking starts at epoch 2, and 0.0277 and 0.0241 over epochs 3–4 when it starts
+at epoch 3; under normal training it rises from 0.0080 to 0.0263 to 0.0401. On this measure, the
+masked cohort stays close to normal training during its first masked epoch, and the suppression
+appears in later epochs. The row-masking runs end with their first masked epoch, before this
+stage, which is consistent with their small differences from normal training.
+G. DeepSeek-Style Replication
+G.1 Experimental goal
+Section 2.2 and Appendix C isolate forking in a minimal Transformer with a simple n-gram memory
+pathway. Here we ask two further questions: does replay-aligned train–validation divergence also
+occur when memory is embedded in a more structured architecture, and does suppressing low-
+frequency retrieval still reduce it? We therefore train a compact DeepSeek-style model from
+scratch, retaining MLA-lite attention, mixture-of-experts (MoE) feed-forward layers, four-stream
+manifold-constrained hyper-connections (mHC), and Engram retrieval and fusion (Cheng et al.,
+2026b). This experiment tests the phenomenon in their combined setting.
+G.2 Model architecture and memory pathway
+The model is a 12-layer decoder with hidden width 768. Engram modules act at layers 2 and
+6, before the attention and feed-forward sublayers. Each module retrieves bigram and trigram
+features from the input token sequence and adds their fused representation to the residual streams.
+In the terminology of this paper, this is multi-layer input over-encoding. Table 7 specifies the
+architecture used by all three runs.
+37 / 42
+September 26, 2026
+Table 7: Architecture of the DeepSeek-style replication. Layer indices start at one. These settings are
+fixed across the full-memory and two retrieval-mask conditions.
+Component Configuration
+Decoder and embed-
+dings
+12 layers; hidden width 768; vocabulary 8192; sequence length 2048; separate
+token and output embeddings; dropout 0.
+MLA-lite attention 12 heads; query latent rank 256 and key/value latent rank 128. Per head: 64
+non-rotary query/key dimensions, 32 rotary dimensions, and 64 value dimen-
+sions; causal attention; RoPE base 10,000.
+Feed-forward layers Layer 1: dense SwiGLU with intermediate width 2048. Layers 2–12: 16
+routed experts, top-2 selection, and two shared experts; each expert has in-
+termediate width 512.
+Expert balancing Sigmoid router scores, normalized over the selected experts; auxiliary-loss-
+free correction bias with update rate 10−3.
+Residual connections Four mHC streams with learned pre-, post-, and residual mixing; 20 Sinkhorn
+iterations. RMSNorm is used in latent attention, memory fusion, and the
+output pathway.
+Memory locations Engram at layers 2 and 6; separate parameters at each layer; bigram and
+trigram retrieval.
+Lookup heads and capac-
+ity
+Eight hash heads per order per layer; 24 dimensions per head, concatenated to
+width 384 per module. The 32 head capacities are successive distinct primes
+starting at 393,241 and ending at 393,593.
+Retrieval keys Fixed token normalization maps 8192 raw IDs to 6737 lookup IDs; causal
+multiplicative-XOR hashing. Missing preceding positions use a dedicated
+padding token. Prediction targets retain the raw vocabulary.
+Memory fusion A shared value projection and a separate key projection and context-
+dependent gate for each residual stream; causal depthwise convolution with
+kernel size 4 and dilation 3.
+Parameter counts 574,761,293 total, including 302,156,736 lookup-table parameters; all train-
+able at initialization.
+38 / 42
+September 26, 2026
+How memory enters the model. The concatenated lookup vectors are projected to a shared
+value and stream-specific keys. Each gate compares the RMS-normalized key and hidden state of
+its stream, applies a signed square-root transform to their scaled dot product, and then a sigmoid.
+The gated value and its causal convolution are added to that stream before attention. Thus the
+retrieved signal depends on both the local input context and the evolving hidden state, unlike the
+direct addition of a full-width embedding in the minimal model.
+Relation to the minimal setting. We keep the hidden width, vocabulary, sequence length,
+batch size, data replay, and optimization protocol aligned with Appendix C. Relative to the
+minimal model, the architecture increases depth from 8 to 12 layers and introduces MLA-lite
+attention, SwiGLU/MoE feed-forward layers, rotary positions, mHC residual connections, and
+untied embeddings. The memory pathway uses compressed multi-head retrieval with gates and
+convolution. All architecture settings remain fixed across the three conditions; model and memory
+capacities differ from those of the minimal model.
+G.3 Data, optimization, and intervention protocol
+Data and training budget. We reuse the pretokenized shard-1 corpus of the minimal setting in
+a fixed order. Its 24,264 packed rows each contain 2049 tokens, yielding 2048 next-token predictions
+per row. An update uses 72 rows, or 147,456 prediction positions, so one pass takes exactly 337
+updates and contains 49,692,672 prediction positions. Training lasts 2000 updates with model
+and data seed 42, reaching partway through the sixth pass. The eligible validation shards are
+2–10 and 6542; evaluation always uses the first four batches of shard 2, totaling 589,824 prediction
+positions. Reusing this fixed pool removes changes in validation sampling from the curves.
+Table 8: Optimization and execution settings for the DeepSeek-style runs. Learning rates are inherited
+from the minimal-setting protocol, whose selection evidence appears in Appendix C.2.
+Component Configuration
+Non-table parameters AdamW; learning rate 6×10−4; (β1, β2) = (0.8, 0.95); ϵ = 10−8. Weight decay
+0.1 on matrix and convolution weights, excluding token/output embeddings;
+biases and one-dimensional parameters have no decay.
+Lookup tables Bias-corrected, momentum-free RMSProp; learning rate 0.0768 (128× the
+backbone rate); second-moment decay 0.99; ϵ = 10−10; no weight decay.
+Learning-rate schedule Both rates increase linearly from 0.25× to 1× over updates 1–100, then remain
+constant; no warmdown or later decay.
+Numerics and execution BF16 forward computation; FP32 model parameters, optimizer states, and
+cross-entropy logits; activation checkpointing; eager execution; one NVIDIA
+H200 per run, with the oﬀicial mHC kernels.
+Evaluation Current-batch training loss and fixed validation loss every 10 updates; 200
+recorded points per run; no smoothing.
+The shared optimization settings test whether the established replay regime also produces
+forking in the new model. The first pass provides a period without replay; continuing for several
+passes exposes both the onset and persistence of forking. Holding the learning rates constant after
+warmup also separates replay boundaries from learning-rate changes.
+Three comparison conditions. The full-memory run retains every retrieval throughout train-
+ing. Two further runs apply the low-frequency read-mask intervention of Section 3.2, here using
+thresholds τ = 8 and τ = 100. Both masks remain inactive for the first 337 updates and activate
+before update 338, the first update of the second pass. For each order n ∈{2, 3}, all eight retrieved
+head vectors are set to zero when the raw input context has training frequency Fn ≤ τ , including
+unseen contexts with Fn = 0. Frequencies count model-input contexts in one unrepeated training
+pass, using the same raw-token index and sequence-boundary convention as the minimal-setting
+intervention. The same rule acts at both Engram layers during training and evaluation, after
+39 / 42
+September 26, 2026
+table lookup and before the key/value projections. All next-token loss terms, table parameters,
+optimizer states, projection biases, gates, and convolution operations are retained.
+Measurement and comparison. Each condition is trained independently from initialization
+with seed 42. Every 10 updates, we record the current-batch training loss before the update and
+the fixed-pool validation loss after it. The online gap is G(t) = Lval(t) − Ltrain(t), measured in
+nats.
+G.4 Observed forking and response to masking
+Forking recurs under replay. Figure 22 shows that the full-memory model initially improves
+both training and validation loss. Once the data repeat, training loss separates from validation
+loss. Validation loss continues to improve during the second pass, reaching its lowest recorded
+value near update 670, before rising in later passes. These later passes produce the staircase
+pattern seen in the minimal setting: training loss drops near replay boundaries while validation
+loss rises, causing repeated increases in the gap. At update 2000, training loss is 1.689 nats and
+validation loss is 5.005 nats, giving a gap of 3.316 nats. Forking therefore remains observable with
+multi-layer, gated Engram retrieval in this combined architecture.
+0 500 1000 1500 2000
+Optimizer step
+2
+3
+4
+5
+6
+7Cross-entropy (nats)
+(a) Training and validation loss
+0 500 1000 1500 2000
+Optimizer step
+0
+1
+2
+3Online gap (nats)
+(b) Online gap
+Full memory Mask F ≤ 8 Mask F ≤ 100
+Online training Fixed validation
+Figure 22: Forking and low-frequency retrieval masking in the DeepSeek-style model. Left: current-batch
+training loss before each logged update (solid) and fixed validation loss after it (dashed). Right: their
+difference. Dotted lines mark completed 337-update passes; masks activate before update 338. All three
+independent seed-42 runs complete 2000 updates; curves join the values logged every 10 updates without
+smoothing. Low-frequency masking attenuates the replay-associated gap growth and lowers final validation
+loss.
+Low-frequency masking attenuates the divergence. At update 2000, masking F ≤ 8
+reduces the gap to 1.835 nats, and masking F ≤ 100 reduces it to 0.817 nats. These are reductions
+of 44.7% and 75.3% relative to full memory. The smaller gaps accompany lower absolute validation
+losses, by 1.067 and 1.600 nats respectively, as well as higher training losses. Thus the intervention
+both weakens fitting to replayed training data and improves held-out prediction in these runs. It
+also allows validation loss to continue decreasing over the first few replay epochs.
+40 / 42
+September 26, 2026
+G.5 Conclusions and evidence limits
+The experiment supports two conclusions within this small-data replay regime. First, forking
+extends beyond the minimal additive-memory Transformer to the tested DeepSeek-style architec-
+ture. Second, its response to low-frequency read masking is consistent with the minimal-setting
+evidence that access to rare contexts contributes to replay-associated overfitting. Forking persists
+with the richer retrieval and fusion pathway in this configuration.
+We also attempted a no-gram control using the same backbone architecture and optimization
+settings. The training loss became non-finite during the first pass, and this failure recurred
+in repeat runs. We therefore could not obtain a completed no-gram baseline of our model for
+comparison.
+H. Continued-Training and Replay Stress-Test Protocol
+The trainable- and frozen-table runs in Section 5 start from the checkpoint-materialization rerun
+of the full-pool 20× trigram experiment, with endpoint gap 0.214 at step 20,220. The original
+scientific run has the same setting and endpoint gap 0.220 but does not retain final weights. We
+restart the backbone AdamW and table RMSProp states and apply a fresh 100-step warmup.
+The model is the vanilla 8-layer, 6-head, 768-dimensional NanoGPT with input trigram injection
+and a clean 220-row table. We use BF16 forward computation, no compilation, backbone learning
+rate 6 × 10−4, table learning rate 0.0768, and fixed validation. Each continued-pretraining source
+has 333 batches and is run for five epochs (1665 updates); logs are recorded every 10 steps and at
+the final boundary. Each batch holds 72 sequences with 2048 prediction targets, and validation
+uses four fixed batches. The online gap is G = Lva − Ltr, where training loss is measured on the
+current batch before the update and validation loss is measured after the update on fixed batches.
+In the frozen arm the table receives no updates from the first continued-training step, while the
+backbone remains trainable.
+The ID source continues the pretraining corpus: it trains on shard 21, which the base model
+never trained on, and validates on shards 22–23. The code source is Magicoder-OSS-Instruct-
+75K (Wei et al., 2024) and the math source is OpenR1-Math-220k (Hugging Face, 2025). Their
+records are tokenized in source order and packed into one stream; the first 333 batches form the
+training pool and the next four batches the validation pool. Neither pool is cycled, and one source
+record in each dataset straddles the boundary between the two pools. All sources are encoded
+with the tokenizer used in pretraining.
+ID uses downstream seed 42. Magicoder, OpenR1, and RLVR-MATH (below) each use down-
+stream seeds 42, 43, and 44 from the same pretrained checkpoint, and the tables report their means.
+The three seeds share the checkpoint and the data order, so their spread measures run-to-run vari-
+ation in continued training only; the standard deviation of the endpoint gap is at most 0.015 nats
+for every source and arm. Figure 10 shows the full trajectories, with one-standard-deviation bands
+where three seeds exist. The endpoint measurements are:
+Table 9: Endpoint measurements for continued language-model pretraining from the low-gap checkpoint.
+All values are nats at step 1665. ID uses seed 42; Magicoder and OpenR1 average downstream seeds 42–44.
+The table-trainable and table-frozen runs differ only in whether the trigram lookup table receives gradients.
+Source Table Train Validation Gap
+ID Trainable 1.913 4.376 2.463
+ID Frozen 3.030 3.372 0.341
+Magicoder Trainable 0.619 1.543 0.924
+Magicoder Frozen 1.103 1.301 0.198
+OpenR1 Trainable 0.688 1.366 0.678
+OpenR1 Frozen 1.039 1.197 0.158
+These runs optimize the language-model loss on all tokens. They are continued-pretraining
+measurements, not response-only instruction-SFT results.
+41 / 42
+September 26, 2026
+Static RLVR-like proxy. We additionally ran continued-pretraining runs on RLVR-MATH
+from the Tulu 3 release (Lambert et al., 2025), which contains the 7,500 MATH training problems
+formatted for RLVR. The prompts carry fixed 4-shot exemplar prefixes that are byte-identical
+across examples, and the reference-answer field is the reference final answer. Messages were
+retained verbatim and the reference answer was appended once after an “Answer:” marker. The
+first 95% and last 5% of source examples (in original row order) were used as disjoint train and
+validation pools, then cycled to 333 train batches and 4 validation batches. Because of this cycling,
+one nominal epoch covers the raw training token stream about 8.54 times, or 42.72 times over five
+epochs.
+The shared setting matches the runs above: downstream seeds 42–44, 1665 updates, five re-
+play epochs, fresh optimizer state and 100-step warmup, input trigram-only clean 220-row table,
+and fixed validation. In the frozen arm only the table is fixed; the backbone remains trainable.
+Endpoint measurements are:
+Table 10: Static RLVR-like verifier-selected continued-pretraining endpoints. All values are nats at step
+1665, averaged over downstream seeds 42–44.
+Source Table Train Validation Gap
+RLVR-MATH Trainable 0.009 0.518 0.509
+RLVR-MATH Frozen 0.014 0.447 0.434
+This is a static verifier-selected proxy, not on-policy reinforcement learning.
+42 / 42

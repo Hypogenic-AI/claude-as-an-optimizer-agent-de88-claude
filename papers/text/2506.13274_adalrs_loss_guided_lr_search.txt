@@ -1,0 +1,1338 @@
+AdaLRS: Loss-Guided Adaptive Learning Rate Search
+for Efficient Foundation Model Pretraining
+Hongyuan Dong, Dingkang Yang, Xiao Liang, Chao Feng†, Jiao Ran
+ByteDance Inc.
+d_ousia@icloud.com, yangdingkang@bytedance.com, liangxiao.ilx@bytedance.com
+chaofeng.zz@bytedance.com, ranjiao@bytedance.com
+Abstract
+Learning rate is widely regarded as crucial for effective foundation model pretrain-
+ing. Recent research explores and demonstrates the transferability of learning rate
+configurations across varying model and dataset sizes, etc. Nevertheless, these
+approaches are constrained to specific training scenarios and typically necessi-
+tate extensive hyperparameter tuning on proxy models. In this work, we propose
+AdaLRS, a plug-in-and-play adaptive learning rate search algorithm that conducts
+online optimal learning rate search via optimizing loss descent velocities. We
+provide theoretical and experimental analyzes to show that foundation model pre-
+training loss and its descent velocity are both convex and share the same optimal
+learning rate. Relying solely on training loss dynamics, AdaLRS involves few extra
+computations to guide the search process, and its convergence is guaranteed via
+theoretical analysis. Experiments on both LLM and VLM pretraining show that
+AdaLRS adjusts suboptimal learning rates to the neighborhood of optimum with
+marked efficiency and effectiveness, with model performance improved accord-
+ingly. We also show the robust generalizability of AdaLRS across varying training
+scenarios, such as different model sizes, training paradigms, base learning rate
+scheduler choices, and hyperparameter settings.
+1 Introduction
+Learning rate (LR) is regarded as a critical hyperparameter for foundation model pretraining, e.g.
+Large Language Model (LLM), Vision Language Model (VLM), etc. With the development of
+foundation model pretraining techniques [1, 29, 46, 50, 12, 11, 16, 25], a series of studies seek to
+find the optimal learning rate for effective pretraining [39, 49, 26, 35]. Although reducing the costs
+of hyperparameter searches to some extent, these methods are bound to specific pretraining scenarios
+or necessitate resource-consuming hyperparameter searches on proxy models to take effect.
+One line of work predicts the optimal learning rate settings directly via summarizing model perfor-
+mance dynamics w.r.t. hyperparameter settings. Under certain model structure designs, the optimal
+learning rate can be expressed as a function of a series of training hyperparameters [24, 5, 26, 35],
+such as model size, batch size, training budget, etc. Nevertheless, the resulting correlation laws lack
+desired generalizability to new training scenarios, where large-scale learning rate search experiments
+are required to establish the model performance dynamic patterns.
+Another line of research explores transferring hyperparameter search results obtained from proxy
+models to larger ones. Tensor Program series work [48, 49] proves the zero-shot transferability of
+hyperparameter settings across model sizes for transformer models. As long as the model design
+†Email corresponding
+39th Conference on Neural Information Processing Systems (NeurIPS 2025).
+arXiv:2506.13274v3  [cs.LG]  20 Dec 2025
+meets certain criteria, learning rate search on certain proxy models can be transferred to larger models
+directly, reducing the hyperparameter search cost significantly. However, the learning search process
+on proxy models is still time- and resource-consuming. Although auto hyperparameter learning
+techniques can be applied to accelerate the search process [4, 41, 28], a large number of independent
+runs are still required to approximate the optimum, resulting in additional training resource overhead.
+In this work, we propose AdaLRS, a plug-in-and-play learning rate search algorithm that optimizes the
+loss descent velocity to find the optimal learning rate in a single run. We formulate the optimization
+of training loss and loss descent velocity w.r.t LR in foundation model pretraining tasks as convex
+problems, and show that they share the same optimum by experiment results. Based on these
+observations, AdaLRS adjusts the base learning rate sequentially according to training loss dynamics
+to approximate the optimum. We provide theoretical proof for the convergence and geometric error
+decay of AdaLRS, and show that AdaLRS effectively tackles various foundation model pretraining
+tasks. It adjusts inappropriate LRs effectively in single runs, and improves model performance
+significantly for different model sizes, training paradigms, and base scheduler choices.
+To summarize, our contributions can be listed as follows:
+• We provide theoretical and experimental analysis to demonstrate that the foundation model pre-
+training loss and its slop w.r.t. LR are convex and share the same optimum.
+• We propose AdaLRS, an learning rate search algorithm which performs online LR adjustment to
+optimize loss descent velocity, approximating the optimal learning rate in a single run. We provide
+theoretical analysis for its convergence and the geometric error decay in the search process.
+• We conduct experiments in both LLM and VLM pretraining tasks with varying base learning rates.
+AdaLRS not only demonstrates marked effectiveness in finding the optimal LR and improving
+model performance, but also exhibits desired generalizability in different pretraining tasks.
+2 AdaLRS
+In this section, we provide formulations for the proposed AdaLRS algorithm and present proof of its
+convergence and geometric error decay in the optimal LR search process.
+2.1 Formulations of AdaLRS Algorithm
+Previous work has discussed the convexity of training loss optimization w.r.t. learning rate set-
+tings [38]. In this work, we further hypothesize that the optimization of the training loss and loss
+curve slope in foundation model pretraining tasks are both near-convex and share the same optimal
+learning rate, which is supported by the experiment results shown in Section 2.2. In this way, we can
+approximate the optimal learning rate by optimizing the velocity of loss descent within a single run.
+Formulation. Denoting the learning rate at training step t as ηt, and the LR upscaling and
+downscaling factors as α′ and β′, we formulate the workflow of AdaLRS as follows:
+ηt+k =
+
+
+
+α′ηt if v(α′ηt) > v(ηt) + 2e (loss slope increases ↑),
+β′ηt if v(α′ηt) < v(ηt) − 2e (loss slope decreases ↓),
+ηt otherwise.
+(1)
+v(·) indicates the estimated loss curve slope obtained from a k-step window, while e stands for the
+estimation error between v and the true loss descent velocity V . α′ and β′ are rectified LR scaling
+factors which satisfy α′ = max(λtα, 1), β′ = 1 max(λt β,1) , where α, β > 1 are two multiplicatively
+independent real numbers and λ ∈ (0, 1) is a decay factor. We validate the multiplicatively in-
+dependent design of LR scaling factors (for all integers m, n, αm = βn =⇒ m = n = 0) in
+Appendix B.
+Workflow. During model training, AdaLRS monitors the loss curve slope vt with the least squares
+method [7], and attempts to upscale the learning rate when the loss curve slope decays. After the
+upscaling adjustment, we compare the loss curve slope with that before upscaling. As shown in
+Equation 1, if the estimated loss slope increases more than 2e after the adjustment, the upscaling is
+regarded as valid and the adjustment will be retained. On the other hand, once the validation fails
+2
+under condition V (β′ηt) < V (ηt) − 2e, the upscaling adjustment is reverted, with a downscaling
+factor applied to the base learning rate. As a result, AdaLRS is able to conduct an online search for
+the optimal learning rate within a single run, performing marked efficiency and effectiveness.
+We also introduce several tricks to improve the stability of the AdaLRS algorithm. In the LR upscaling
+process, we adopt an early stopping operation if the training loss rises over the largest loss value in
+the loss records, followed by several trial training steps performed after upscaling. This is to ensure
+that the loss slopes before and after the trial adjustment can be compared fairly at similar loss levels.
+Additionally, the learning rate search process is restricted to certain step ratios in the early training
+stage, ensuring a stable LR decay process for pretraining. To tackle extremely high learning rate
+settings, we also introduce a boundary condition that lowers the LR if the loss increases for two
+consecutive windows. We refer to Appendix A for a detailed formulation of AdaLRS in pseudocode.
+2.2 Convergence Analysis
+2.2.1 Theoretical Hypotheses
+We make two hypotheses to prove the convergence of the proposed AdaLRS algorithm.
+Hypothesis 1. The optimization of the training loss w.r.t. learning rate in foundation model pretrain-
+ing is convex, and share the same optimum with loss descent velocity optimization. Let V (η) and
+L(η) be the loss descent velocity and loss value function w.r.t. the learning rate η, this hypothesis
+means that there exists an optimal learning rate η∗, so that:
+{
+∂V
+∂η > 0 and ∂L ∂η < 0, ∀η < η∗,
+∂V
+∂η < 0 and ∂L ∂η > 0, ∀η > η∗. (2)
+This is a relatively strong assumption, and therefore we conduct both theoretical and experimental
+analyses to support it. Consider a simplified foundation model pretraining task with a constant
+learning rate and SGD optimizer, we formulate the update rule for model parameter ψ as:
+ψt+1 = ψt − η∇Lt, (3)
+where Lt is the training loss at time step t. The expected loss descent velocity per step (using Taylor
+expansion) is:
+E [Lt+1 − Lt] ≈ −η∥∇Lt∥2 + CLip 2 η2∥∇Lt∥2, (4)
+where CLip is the Lipschitz constant of the gradient. When the learning rate is small, the first term
+dominates the expectation, and a smaller η leads to a smaller decrease in loss. When the learning
+rate is large, on the other hand, the second term cannot be neglected. It contributes to suppress the
+expected loss descent value. Differentiating w.r.t. η and setting to zero for the extreme:
+∂
+∂η
+(
+−η + CLip
+2 η2
+)
+= 0 =⇒ η∗ = 1 CLip . (5)
+This shows that the loss descent velocity w.r.t. η is a convex function. It is intuitive to infer that
+a higher loss descent velocity leads to a lower training loss, and vice versa, which proves that the
+optimization of training loss is also a convex problem.
+Apart from theoretical analyses, we also conduct small-scale pretraining experiments in LLM and
+VLM pretraining to verify this hypothesis. For LLM pretraining, we use Qwen2.5-1.5B and Qwen2.5-
+7B [43] models with randomly initialized parameters, and train them from scratch on 8M samples
+from the SlimPajama [42] dataset. A series of exponentially larger learning rates in [2e−6, 8e−3] are
+applied to investigate the dynamics of training loss and loss curve slope under varying LR settings.
+For VLM pretraining, we conduct experiments on a 2B model with the architecture described in
+SAIL-VL [16]. Approximately 8M data consisting of caption and OCR samples are used for model
+training, with learning rates configured in [2e−5, 2].
+The resulted training loss curves are shown in Figures 1(a)(b)(c), with training loss and loss descent
+velocity dynamics w.r.t. varying LR settings illustrated in Figures 1(d)(e)(f) and (g)(h)(i), respectively.
+As Figures 1(d)(e)(f) shows, pretraining losses at different training steps exhibit strong correlations
+with learning rate settings, forming a series of convex curves with constant optima. To investigate
+3
+0 5000 10000 15000 20000 25000 30000
+Training Step
+4
+6
+8
+10
+12Loss Value
+2B LLM Pretraining
+0 10000 20000 30000
+Step
+0.000
+0.001
+0.002
+0.003
+0.004
+0.005
+0.006
+0.007
+0.008
+LR Value
+Learning Rate Trajectories
+LR
+2.0e-06
+4.0e-06
+8.0e-06
+2.0e-05
+4.0e-05
+8.0e-05
+2.0e-04
+4.0e-04
+8.0e-04
+2.0e-03
+4.0e-03
+8.0e-03
+(a)
+0 5000 10000 15000 20000
+Training Step
+4
+6
+8
+10
+12Loss Value
+7B LLM Pretraining
+0 5000 10000 15000 20000
+Step
+0.000
+0.001
+0.002
+0.003
+0.004
+0.005
+0.006
+0.007
+0.008
+LR Value
+Learning Rate Trajectories
+LR
+2.0e-06
+4.0e-06
+8.0e-06
+2.0e-05
+4.0e-05
+8.0e-05
+2.0e-04
+4.0e-04
+8.0e-04
+2.0e-03
+4.0e-03
+8.0e-03 (b)
+0 5000 10000 15000 20000 25000 30000
+Training Step
+1.0
+1.2
+1.4
+1.6
+1.8
+2.0
+2.2
+2.4Loss Value
+2B VLM Pretraining
+0 10000 20000 30000
+Step
+0.000
+0.025
+0.050
+0.075
+0.100
+0.125
+0.150
+0.175
+0.200
+LR Value
+Learning Rate Trajectories
+LR
+2.0e-05
+4.0e-05
+8.0e-05
+2.0e-04
+4.0e-04
+8.0e-04
+2.0e-03
+4.0e-03
+8.0e-03
+2.0e-02
+4.0e-02
+8.0e-02
+2.0e-01 (c)
+18
+ 16
+ 14
+ 12
+ 10
+ 8
+ 6
+ 4
+log2(LR)
+3
+4
+5
+6
+7
+8
+9
+10Loss Value
+2B LLM Pretraining Loss VS LR
+Training Step
+10666
+12666
+14666
+16666
+18666
+20666
+22666
+24666
+26666
+28666
+30666
+(d)
+22
+ 20
+ 18
+ 16
+ 14
+ 12
+ 10
+ 8
+log2(LR)
+3
+4
+5
+6
+7
+8
+9
+10Loss Value
+7B LLM Pretraining Loss VS LR
+Training Step
+7333
+9333
+11333
+13333
+15333
+17333
+19333
+21333 (e)
+16
+ 14
+ 12
+ 10
+ 8
+ 6
+ 4
+ 2
+log2(LR)
+1.05
+1.10
+1.15
+1.20
+1.25
+1.30Loss Value
+2B VLM Pretraining Loss VS LR
+Training Step
+10665
+12665
+14665
+16665
+18665
+20665
+22665
+24665
+26665
+28665
+30665 (f)
+15
+ 14
+ 13
+ 12
+log2(LR)
+0.0008
+0.0006
+0.0004
+0.0002
+0.0000
+Loss Curve Slope
+2B LLM Pretraining Loss Slope VS LR
+Loss Level
+2.90
+3.00
+3.10
+3.20
+3.30
+3.40
+3.50
+3.60
+3.70
+3.80
+3.90
+4.00
+4.10
+4.20
+4.30
+4.40
+(g)
+18
+ 16
+ 14
+ 12
+ 10
+log2(LR)
+0.0025
+0.0020
+0.0015
+0.0010
+0.0005
+0.0000
+Loss Curve Slope
+7B LLM Pretraining Loss Slope VS LR
+Loss Level
+3.60
+3.72
+3.84
+3.96
+4.08
+4.20
+4.32
+4.44
+4.56
+4.68
+4.80
+4.92
+5.04
+5.16
+5.28
+5.40
+5.52 (h)
+14
+ 12
+ 10
+ 8
+ 6
+ 4
+ 2
+ 0
+log2(LR)
+0.00016
+0.00014
+0.00012
+0.00010
+0.00008
+0.00006
+0.00004
+0.00002
+0.00000
+Loss Curve Slope
+2B VLM Pretraining Loss Slope VS LR
+Loss Level
+1.00
+1.01
+1.02
+1.03
+1.04
+1.05
+1.06
+1.07
+1.08
+1.09
+1.10
+1.11
+1.12
+1.13
+1.14
+1.15
+1.16
+1.17 (i)
+Figure 1: Training loss and loss descent velocity dynamics w.r.t. varying LR settings for LLM and
+VLM pretraining. Figures (a)&(b)&(c) show the training losses and LR trajectories with a cosine
+LRS, while Figures (d)&(e)&(f) illustrate how training loss varies across different LR settings through
+the training process. Figures (g)&(h)&(i) are loss slope dynamics at varying loss levels, obtained
+from experiments with constant learning rates.
+how learning rate influences the loss descent velocity, we conduct several sets of experiments with
+constant LR values. We show the correlation between loss curve slopes and learning rate settings
+in Figures 1(g)(h)(i), and the corresponding curves are not only convex, but also sharing the same
+optima as the training loss curves. Some data points in Figures 1(g)(h)(i) are not displayed because
+the corresponding inappropriate learning rate cannot optimize the model to such loss levels. These
+experiment results strongly support the validity of Hypothesis 1.
+In practice, V is also influenced by the current loss value and optimization states. As described in
+Section 2.1, AdaLRS performs trial training steps before comparing loss slopes to eliminate the
+influence of loss levels, and we assume that the difference in optimization states is limited between
+consecutive training steps. As a result, we present V as a univariate function in our proof.
+Hypothesis 2. Let vt denote the empirical estimate of V (ηt), computed over a sliding window of k
+training steps. Denoting the estimation error bound as e, i.e. ∀t > 0, |vt − V (ηt)| < e, there exists
+a sliding window length k such that e can be sufficiently small.
+This guarantees that AdaLRS converges to a relatively narrow neighborhood of the optimum η∗.
+2.2.2 Convergence
+Equipped with the above hypotheses, we seek to prove the following theorem:
+4
+Theorem 2.1. The learning rate sequence {ηt} generated by the algorithm converges almost surely
+to the e-neighborhood of the optimal learning rate Ne(η∗) ≜ {η : |η − η∗| < e}, i.e.,
+lim
+t→∞
+P(|ηt − η∗| < e) = 1. (6)
+Proposition 2.2. If ηt, max(λtα, 1)ηt < η∗ − e, ∃T < ∞ such that ηt+T moves towards η∗, and
+vice versa.
+Since we gradually push the the loss slope decay threshold θ to 1 (detailed in Appedix A), vt+k < vt∗θ
+will almost surely trigger the LR upscaling adjustment in finite steps. We denote the time step as T ,
+with the loss descent velocity before or after trial LR adjustment as vT and vT +k, respectively. The
+LR upscaling adjustment is kept and only kept when vT +k − vT > 2e, which can be reformulated as
+V (ηT +k) + eT +k − V (ηT ) − eT > 2e, where eT +k and eT stand for loss slope estimation error at
+corresponding steps. Substituting gives V (ηT +k)−V (ηT ) > 2e−eT +k +eT > 2e−|eT +k|−|eT | >
+0, which means the upscaling condition in Equation 1 ensures an increase in the true loss descent
+velocity. According to Hypothesis 1, the upscaling adjustment should be retained under this condition.
+For ηt, ηt max(λt β,1) > η∗ + e cases, we can derive that trial LR upscaling adjustment gives lower loss
+descent velocity. A downscaling adjustment should and will occur under such circumstance.
+Proposition 2.3. ∃T ′ < ∞, for ∀t > T ′, the gap between ηt and η∗ is bounded by the decaying LR
+scaling factors.
+∀ηt, η∗ − e α′ β′ < ηt < η∗ + e β′ α′ (7)
+where β′ = 1 max(λt β,1) and α′ = max(λtα, 1) are decaying LR adjustment factors.
+In practice, the value of λ is set relatively large, ensuring that the learning rate η converges to the
+neighborhood of η∗ at the current LR adjustment magnitude before the scaling factor becomes too
+small. Since the desired LR adjustment is guaranteed by Proposition 2.2, we begin with η∗ −e α′ <
+ηt < η∗ +e β′ . In this way, the learning rate ηt either oscillates within this range, or attempts to search
+the learning rate in [ η∗ +e β′ , η∗ +e β′ α′] and [ η∗ −e α′ β′, η∗ −e α′ ] respectively for higher or lower learning rate
+values. Since we have η∗ +e β′ > η∗ + e always holds true, the LR upscaling attempts will trigger
+LR downscaling according to Proposition 2.2, maintaining the LR value given in Proposition 2.3.
+Similarly, learning rate downscaling attempts will be rejected by Proposition 2.2.
+Proposition 2.3 indicates that ηt is bounded to the neighborhood of η∗ by decaying LR adjustment
+factors. As the LR adjustment factor bound narrows, e.g. lim
+t→∞
+α′
+β′ = 1 and lim t→∞ β′ α′ = 1, ηt will fall
+into the e-neighborhood of η∗ eventually. Therefore, we have Theorem 2.1 proved.
+2.3 Complexity Analysis
+We introduce the following theorem to demonstrate AdaLRS’s geometric error decay.
+Theorem 2.4. There exists γ ∈ (0, 1) such that for ηt /∈ Ne(η∗), |ηt+k − η∗| ≤ γ|ηt − η∗| when LR
+adjustment is triggered.
+For ηt /∈ Ne(η∗), let γa ∈ ( η∗ −α′ η0 η∗ −η0 , 1) for the learning rate upscaling process. Since η moves
+towards η∗ in the upscaling process, the following inequation holds for the whole upscaling process:
+∀t > 0, η∗ − α′ηt
+η∗ − ηt < η∗ − α′η0 η∗ − η0 , |ηt+k − η∗| < γ|ηt − η∗|. (8)
+Similarly, γb can be selected from ( β′ η0 −η∗ η0 −η∗ , 1) for the LR downscaling process. Selecting γ =
+max(γa, γb), Theorem 2.4 is proved directly.
+Theorem 2.4 implies the geometric error decay of the AdaLRS algorithm bounded by γ. Let R be
+the range of the learning rate search space. AdaLRS is able to approximate the optimal learning rate
+within O(log R) adjustments. As a result, for foundation model pretraining tasks with data size larger
+than O(log R), AdaLRS reaches the optimum neighborhood within a single run. The effectiveness
+of AdaLRS surpasses traditional auto hyperparameter search algorithms significantly, which often
+require extensive independent experiments to take effect.
+5
+Table 1: Detailed hyperparameters for the main experiments. “Fit”, “Large”, and “Small” refer
+appropriate, too large, and too small learning rates, respectively. “BSZ” stands for batch size.
+2B LLM 7B LLM 2B VLM
+Hyperparameter Fit Large Small Fit Large Small Fit Large Small
+Learning Rate 2e−4 2e−3 2e−5 2e−4 2e−3 2e−5 8e−3 4e−1 2e−4
+BSZ / Micro BSZ 1024/512 2048/512 2048/1024
+Window Size k 2500 2000 1000
+Data Composition Detail Caption & OCR SlimPajama Train Set SlimPajama Train Set
+Search Step Ratio [0.1, 0.4] [0.1, 0.35] [0.1, 0.35]
+3 Experiments
+3.1 Experiment Setup
+Model Training. We conduct experiments on both LLM and VLM pretraining. Qwen2.5-1.5B
+and Qwen2.5-7B [43] are adopted for LLM pretraining, with parameters randomly initialized via
+He initialization [21], Glorot initialization [18], and etc. We use a total of approximately 64M
+samples from the SlimPajama [42] dataset for LLM training from scratch, with all samples shuffled
+randomly. For VLM pretraining, on the other hand, we adopt the model structure of SAIL-VL [16],
+with InternViT-300M [13] and Qwen2.5-1.5B adopted as backbone models. We use a collection of
+detail caption and image OCR data to train the vision-to-language projector from scratch. Detail
+caption datasets are curated via a similar recaption procedure as described in SAIL-VL [16], while
+OCR data is collected from a series of opensource datasets [6, 45, 20].
+To demonstrate the effectiveness of the AdaLRS algorithm, we set different learning rates for each
+training task, i.e., learning rates too small, too large, and appropriate for pretraining. For each
+setting, we train a baseline model and a model optimized by AdaLRS for fair comparison. We set the
+upscaling factor α, downscaling factor β, and decaying factor λ as 3, 2, and 0.99 in all experiments
+for LR adjustment effectiveness. Approximately 120B and 160B tokens are used for LLM and VLM
+pretraining, with roughly 10,000 and 20,000 910B NPU hours consumed for 2B and 7B model
+pretraining experiments. A cosine learning rate scheduler [32] is applied in the main experiments.
+Detailed model training recipes are elaborated in Table 1.
+Evaluation. To demonstrate the effectiveness of the proposed AdaLRS algorithm, we show the
+learning rate search and training loss dynamics of our foundation model training experiments. For
+LLM pretraining, we quantify the performance advantage of models trained with AdaLRS with
+final training loss and perplexity (PPL) computed on SlimPajama [42] train, validation, and test
+splits. We also conduct a lightweight SFT on 6M samples from the Infinity-Instruct dataset [27], and
+evaluate the downstream model performance on open-ended generation tasks such as Alpaca-Gen
+and KNIGHT-Gen [47]. For VLM experiments, however, there is no widely accepted benchmark or
+metric for pretrained VLM evaluation. Therefore, we tune the pretrained VLM on 3M samples from
+Infinity-MM [19] stage3 data with all parameters unfrozen, and use a series of publicly available
+VLM benchmarks for model evaluation, such as LLaVABench [30], MMVet [51], MMStar [10],
+DocVQA [34], OCRBench [31], TextVQA [40], DetailCaps-4870 [17], etc.
+3.2 Main Results
+AdaLRS Approximates the Appropriate Learning Rate Effectively. As shown in Figure 2, the
+proposed AdaLRS algorithm (i.e., blue lines) pushes inappropriate learning rates (i.e., gray lines)
+towards the optimal ones (i.e., red dashed lines) effectively. For models trained with appropriate
+initial LR settings (Figures 2(a)(d)(g)), AdaLRS conducts trial attempts to adjust the learning rates
+and eventually converges to the vicinity of the optimum. For excessively large or small LR settings
+(Figures 2(b)(c)(e)(f)(h)(i)), the adjusted learning rates produced by AdaLRS demonstrate marked
+advantages in consistency with the optimum compared with baseline experiments.
+Although exhibiting compatibility with varying LR settings, several undesired LR scaling operations
+can be observed in Figures 2(c)(d)(f). We attribute them to the aggressive upscaling and downscaling
+factor settings and the limited training steps for LR adjustment, which can be mitigated by milder LR
+scaling factors or longer LR search processes.
+6
+0 20000 40000 60000 80000 100000 120000 140000
+Training Step
+0.0000
+0.0005
+0.0010
+0.0015
+0.0020
+LR Value
+2B LLM LR Trajectories (Fit LR)
+0 25 50 75 100 125 150
+Step/10e3
+3
+4
+5
+6
+7
+8
+Loss Value
+Training Loss Baseline
+AdaLRS
+Fit LR
+(a)
+0 20000 40000 60000 80000 100000 120000 140000
+Training Step
+0.000
+0.001
+0.002
+0.003
+0.004
+0.005
+0.006
+LR Value
+2B LLM LR Trajectories (Large LR)
+0 25 50 75 100 125 150
+Step/10e3
+5.5
+6.0
+6.5
+7.0
+7.5
+8.0
+Loss Value
+Training Loss Baseline
+AdaLRS
+Fit LR (b)
+0 20000 40000 60000 80000 100000 120000 140000
+Training Step
+0.0000
+0.0002
+0.0004
+0.0006
+0.0008
+0.0010
+LR Value
+2B LLM LR Trajectories (Small LR)
+0 25 50 75 100 125 150
+Step/10e3
+4
+6
+8
+10
+Loss Value
+Training Loss Baseline
+AdaLRS
+Fit LR (c)
+0 10000 20000 30000 40000 50000 60000 70000
+Training Step
+0.0000
+0.0001
+0.0002
+0.0003
+0.0004
+0.0005
+0.0006
+LR Value
+7B LLM LR Trajectories (Fit LR)
+0 20 40 60
+Step/10e3
+3
+4
+5
+6
+7
+Loss Value
+Training Loss Baseline
+AdaLRS
+Fit LR
+(d)
+0 10000 20000 30000 40000 50000 60000 70000
+Training Step
+0.000
+0.001
+0.002
+0.003
+0.004
+0.005
+LR Value
+7B LLM LR Trajectories (Large LR)
+0 20 40 60
+Step/10e3
+5.0
+5.5
+6.0
+6.5
+7.0
+Loss Value
+Training Loss Baseline
+AdaLRS
+Fit LR (e)
+0 10000 20000 30000 40000 50000 60000 70000
+Training Step
+0.0000
+0.0002
+0.0004
+0.0006
+0.0008
+0.0010
+LR Value
+7B LLM LR Trajectories (Small LR)
+0 20 40 60
+Step/10e3
+3
+4
+5
+6
+7
+8
+9
+Loss Value
+Training Loss Baseline
+AdaLRS
+Fit LR (f)
+0 20000 40000 60000 80000 100000 120000 140000
+Training Step
+0.000
+0.005
+0.010
+0.015
+0.020
+LR Value
+2B VLM LR Trajectories (Fit LR)
+0 25 50 75 100 125 150
+Step/10e3
+1.0
+1.1
+1.2
+1.3
+1.4
+Loss Value
+Training Loss Baseline
+AdaLRS
+Fit LR
+(g)
+0 20000 40000 60000 80000 100000 120000 140000
+Training Step
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+1.2
+LR Value
+2B VLM LR Trajectories (Large LR)
+0 25 50 75 100 125 150
+Step/10e3
+1.1
+1.2
+1.3
+1.4
+1.5
+1.6
+1.7
+1.8
+1.9
+Loss Value
+Training Loss Baseline
+AdaLRS
+Fit LR (h)
+0 20000 40000 60000 80000 100000 120000 140000
+Training Step
+0.000
+0.002
+0.004
+0.006
+0.008
+0.010
+LR Value
+2B VLM LR Trajectories (Small LR)
+0 25 50 75 100 125 150
+Step/10e3
+1.0
+1.1
+1.2
+1.3
+1.4
+1.5
+1.6
+Loss Value
+Training Loss Baseline
+AdaLRS
+Fit LR (i)
+Figure 2: AdaLRS’s Learning rate adjustment process in foundation model pretraining under differnt
+LR settings. “Fit LR” refers to learning rate appropriate for the pretraining task estimated by pilot
+study results. Dashed curves represent failed LR upscaling attempts.
+Table 2: Evaluation results of our LLM pretraining experiments. We use “/” to separate performance
+scores of models trained with AdaLRS and baselines. Black and gray numbers indicate better or
+worse performance.
+2B LLM 7B LLM
+Benchmark Fit LR Large LR Small LR Fit LR Large LR Small LR
+Training Loss 2.62/2.54 5.21/5.32 2.56/3.50 2.38/2.39 5.07/5.11 2.38/2.74
+Training PPL 13.72/12.65 183.28/205.00 12.88/33.21 10.84/10.88 158.54/165.67 10.76/15.49
+Validation PPL 13.51/12.42 183.94/204.97 12.66/32.69 10.67/10.72 158.22/165.70 10.61/15.30
+Test PPL 13.51/12.43 183.70/204.68 12.66/32.66 10.69/10.74 158.16/165.61 10.63/15.32
+Alpaca-Gen 17.29/18.56 7.11/6.09 17.10/15.40 21.76/21.61 6.35/5.55 21.15/20.68
+KNIGHT-Gen 10.13/11.29 3.96/2.02 10.81/8.36 13.62/13.35 4.08/3.82 13.53/12.29
+AdaLRS Accelerates Pretraining Convergence Significantly. As shown in the top-right corner
+of each subfigure in Figure 2, models trained with AdaLRS demonstrate significant advantages in
+training losses. For learning rates too small or too large, models trained with vanilla cosine LRS
+suffer from slow loss descent velocities, with severe training instability observed under certain
+circumstances (Figure 2(h)). AdaLRS not only improves training loss convergence effectively, but
+also aids such training instability problems. In experiments with appropriate learning rate settings,
+AdaLRS introduces slight loss spikes in model training, but the resulted training loss remains close to
+the baseline, exhibiting desired stability.
+We also illustrate the acceleration ratio of our method for inappropriate LR settings. As shown in the
+training loss curves of Figures 2(b)(c)(e)(f)(h)(i), AdaLRS experiments reach the final training loss of
+the baselines at early training stages. For excessively small learning rates, AdaLRS surpasses the
+baselines at approximately 50% training steps, while more than 30% training costs can be reduced for
+7
+Table 3: Evaluation results for the our 2B VLM experiments. DetailCaps-4870 is used to evaluate
+the basic visual understanding ability of the pretrained model, while other benchmarks scores are
+evaluated with the SFT model.
+LR Setting LLaVABench MMVet MMStar DocVQA OCRBench TextVQA DetailCaps-4870 Average
+Fit LR 39.5/38.5 34.58/32.02 48.67/49.53 77.99/78.00 718/735 64.89/63.74 55.68/55.30 56.16/55.80
+Large LR 36.8/35.7 31.47/30.50 44.47/44.33 57.53/57.42 631/606 60.32/58.08 49.02/47.08 48.96/47.67
+Small LR 44.3/39.2 36.15/30.23 48.67/49.20 77.75/77.47 730/689 64.85/57.86 56.65/53.51 57.34/53.77
+0 20000 40000 60000 80000 100000 120000 140000
+Training Step
+0.0000
+0.0002
+0.0004
+0.0006
+0.0008
+0.0010
+0.0012
+LR Value
+WSD Scheduler LR Trajectories (Fit LR)
+0 25 50 75 100 125 150
+Step/10e3
+3
+4
+5
+6
+7
+8
+Loss Value
+Training Loss Baseline
+AdaLRS
+Fit LR
+0 20000 40000 60000 80000 100000 120000 140000
+Training Step
+0.000
+0.001
+0.002
+0.003
+0.004
+0.005
+0.006
+LR Value
+WSD Scheduler LR Trajectories (Large LR)
+0 25 50 75 100 125 150
+Step/10e3
+5.0
+5.5
+6.0
+6.5
+7.0
+7.5
+8.0
+Loss Value
+Training Loss Baseline
+AdaLRS
+Fit LR
+0 20000 40000 60000 80000 100000 120000 140000
+Training Step
+0.0000
+0.0002
+0.0004
+0.0006
+0.0008
+0.0010
+0.0012
+0.0014
+LR Value
+WSD Scheduler LR Trajectories (Small LR)
+0 25 50 75 100 125 150
+Step/10e3
+4
+6
+8
+10
+Loss Value
+Training Loss Baseline
+AdaLRS
+Fit LR
+Figure 3: AdaLRS’s Learning rate adjustment process in 2B LLM pretraining with WSD scheduler.
+We refer to Figure 2 for denotation definitions.
+large LR settings. Although the LR upscaling attempts may introduce extra training costs, significant
+training loss advantages are still witnessed in models trained with AdaLRS under exactly the same
+training budgets.
+It is also worth noticing that although AdaLRS adjusts learning rates reasonably for large LR settings,
+the training loss remains relatively high throughout the training process. We attribute this problem
+to the disruption of model initialization parameters due to the overly large learning rates. However,
+AdaLRS still reaches the vicinity of the optimal learning rate in a single run under such circumstances,
+which still improves the efficiency of the learning rate search process.
+AdaLRS Enhances Pretrained Foundation Model Performance Markedly. To demonstrate
+the model performance advantage of training with AdaLRS, we provide PPL and downstream task
+evaluation results for LLM experiments in Table 2. AdaLRS not only surpasses baseline LLMs
+pretrained with suboptimal learning rates, but also achieves comparable model performance with
+Fit LR baselines. It is worth noticing that AdaLRS improves model performance significantly for
+excessively small LRs, even surpassing the Fit LR baselines in 7B LLM pretraining. This observation
+implies that starting with a relatively small LR setting, AdaLRS can potentially achieve both the
+optimal learning rate and model performance for unexplored pretraining tasks within a single run.
+For VLM pretraining, we show VQA benchmark scores of the SFT VLM models in Table 3. Models
+pretrained with the AdaLRS algorithm demonstrate remarkable performance advantages across most
+of the benchmarks, which encompass visual understanding tasks in both natural scenes and OCR-
+related tasks. Similar to experiments on LLM pretraining, we also observe that AdaLRS starting from
+a small learning rate yields better performance than Fit LR baselines, which validates the effectiveness
+of the AdaLRS algorithm in unexplored pretraining tasks.
+3.3 Extending AdaLRS to WSD Scheduler
+Since AdaLRS simply applies scaling factors on the learning rates produced by the scheduler and
+conducts LR search only in the early training stages, we can apply it to many mainstream schedulers
+seamlessly. Considering the generalizability of the conclusion and experiment efficiency, we use
+WSD [22] scheduler instead of Cosine scheduler in our experiments, to demonstrate the compatibility
+of AdaLRS with other schedulers. We use a linear decay function for the final 10% training steps in
+the implementation of the WSD scheduler. Experiment results are shown in Figure 3. Similar to the
+experiment results on cosine learning rate schedulers shown in Figure 2(a)(b)(c), AdaLRS adjusts
+unreasonable LR settings effectively, and shows desired stability for appropriate configurations.
+3.4 Robustness Across Hyperparameter Settings
+In this part, we investigate the model performance dynamics with different AdaLRS hyperparameters.
+We take 2B LLM pretraining as an example and conduct experiments with small and large learning
+8
+Table 4: Model performance of 2B LLMs trained with different AdaLRS hyperparameters. α, β, and
+λ refer to LR upscaling factor, downscaling factor, and decay factor, respectively. Baselines with
+AdaLRS disabled are shown with “−” as hyperparameters.
+Small LR Large LR
+α/β − 3/2 2/1.67 1.5/1.43 2/1.67 2/1.67 − 3/2 2/1.67 1.5/1.43 2/1.67
+λ − 0.99 0.99 0.99 0.95 0.9 − 0.99 0.99 0.99 0.9
+Final LR 2.0e−5 3.6e−4 3.1e−4 1.5e−4 3.1e−4 2.2e−4 2.0e−3 3.8e−4 5.2e−4 7.2e−4 7.9e−4
+Training Loss 3.07 2.55 2.55 2.58 2.54 2.54 5.30 4.94 5.10 5.15 5.08
+Validation PPL 21.59 12.87 12.75 13.11 12.61 12.68 201.54 140.13 163.95 172.01 159.55
+Test PPL 21.61 12.89 12.77 13.13 12.63 12.70 201.36 140.07 163.81 171.85 159.47
+0 20000 40000 60000 80000 100000 120000 140000
+Training Step
+0.000
+0.001
+0.002
+0.003
+0.004
+0.005
+0.006
+LR Value
+2B LLM Pretrain w/o Backtracking
+0 25 50 75 100 125 150
+Step/10e3
+5.5
+6.0
+6.5
+7.0
+7.5
+8.0
+Loss Value
+Training Loss Baseline
+AdaLRS
+Fit LR
+(a)
+0 20000 40000 60000 80000 100000 120000 140000
+Training Step
+0.00
+0.25
+0.50
+0.75
+1.00
+1.25
+1.50
+LR Value
+1e 5
+2B VLM Continual Pretraining
+0 25 50 75 100 125 150
+Step/10e3
+0.82
+0.84
+0.86
+0.88
+0.90
+0.92
+0.94
+0.96
+Loss Value
+Training Loss Baseline
+AdaLRS (b)
+0 20000 40000 60000 80000 100000 120000 140000
+Training Step
+0.0000
+0.0005
+0.0010
+0.0015
+0.0020
+LR Value
+2B VLM Continual Pretraining
+0 25 50 75 100 125 150
+Step/10e3
+1.88
+1.90
+1.92
+1.94
+1.96
+1.98
+2.00
+2.02
+Loss Value
+Training Loss Baseline
+AdaLRS (c)
+Figure 4: Ablation studies for the backtracking downscaling strategy (a) and the training dynamics of
+AdaLRS on VLM continual pretraining (b)(c).
+rate settings, respectively. As shown in Table 4, models trained with AdaLRS demonstrate marked
+advantages in training loss and evaluation PPL compared to baselines, showing strong robustness
+across varying hyperparameter combinations. We also observe a clear trend that, as the LR scaling
+and decay factors decrease, the final learning rate adjusted by AdaLRS tends to decrease for small-
+LR settings and increase for large-LR settings, respectively. In the experiments with α, β, λ =
+2, 1.67, 0.99 and α, β, λ = 2, 1.67, 0.95, both settings yield nearly the same final learning rate,
+despite their different hyperparameters. This is because LR overshooting in the former triggers a
+downscaling adjustment, whereas the 0.95 decay factor in the latter prevents such adjustment.
+3.5 Backtracking LR Downscaling Strategy Ablation
+In this part, we evaluate the effectiveness of our backtracking LR downscaling strategy, which restores
+model training states before LR downscaling for training stability. We show model training dynamics
+w/o the backtracking strategy applied on the 2B LLM pretraining task in Figure 4, and the scaling
+factors are set the same as mentioned in Section 3.1.
+As shown in Figure 4(a), the training loss curve moves upwards during LR upscaling attempts, which
+may introduce instability in model parameter distribution. Although AdaLRS adjusts the learning
+rate downwards to approximately 38% of the baseline, the training loss remains relatively high in
+the entire training process. At the end of training, AdaLRS algorithm without backtracking yields
+higher training loss than the baseline. We refer to Figure 2(b) for training loss dynamics with the
+backtracking strategy applied. Loss upward movements and underlying disruptive parameter updates
+are eliminated by restoring model states. Comparing Figure 4(a) and Figure 2(b), the backtracking
+strategy improves the resulting model training loss by a large margin.
+3.6 AdaLRS for Continual Pretraining
+In this part, we explore the compatibility of the proposed AdaLRS algorithm with the continual pre-
+training paradigm. Different from pretraining foundation models from scratch, disruptive parameter
+updates may result in catastrophic forgetting and harm model performance markedly in continual
+pretraining [33]. We take VLM continual pretraining as an example, updating both the projector
+and vision encoder simultaneously to enable more model capacity used for visual understanding. It
+is a common practice to improve VLM model performance [2, 50, 11]. To be specific, we conduct
+2B VLM continual pretraining from the model checkpoint after from-scratch pretraining, i.e., the
+baseline model in Figure 2(g). We locate the optimal learning rate in this stage at approximately 4e−5,
+with 8e−7 and 8e−4 used as small and large LR, respectively. The same set of VLM pretraining
+datasets is used in this stage, and the experiment results are shown in Figure 4(b)(c).
+9
+As expected, AdaLRS adjusts learning rates towards the optimum effectively in VLM continual
+pretraining. For the small learning rate experiment shown in Figure 4(b), AdaLRS improves the
+training loss by a large margin from 0.8851 to 0.8286. However, although AdaLRS downscales the
+large learning rate in Figure 4 (c), the final training loss remains higher than 1.88. The LR downscaling
+adjustments fail to improve model performance and even introduce severer loss oscillation, resulting
+in higher training loss. These observations show that AdaLRS performs promisingly for continual
+foundation model training with small initial learning rates, but can not eliminate the catastrophic
+forgetting problem caused by large learning rates.
+4 Related Work
+Optimal Learning Rate Prediction in Foundation Model Pretraining. Due to the prohibitively
+expensive pretraining costs, a large number of research seeks to predict the optimal learning rate for
+large scale LLM pretraining. This line of work typically focuses on summarizing model performance
+dynamics as a function w.r.t. hyperparameter settings [24, 5, 8, 26], such as model size, batch size,
+training budget, etc. MM1 [35] further extends this approach to VLM pretraining, discovering the
+dependency of optimal LR on the number of model parameters. Although reducing hyperparameter
+search costs for larger scale model training, these methods require hundreds or even thousands of
+pretraining experiments on smaller models to form an optimal learning rate expression. What’s
+worse, the resulted optimal LR expressions are often restricted by certain model structure or data
+composition designs to take effect, suffering from poor generalizability.
+Transferring Hyperparameter across Model Sizes. Tensor Program series work studies the
+transferability of hyperparameter settings across varying model sizes. Recently proposed µP [48] and
+µTransfer [49] prove the transferability of hyperparameter settings (including learning rate) across
+Multi-Layer Perceptron [37] (MLP) and Transformers [44, 14, 9]. Powered by µTransfer, optimal
+learning rate search can be performed at proxy models and then transferred to larger ones [15, 22],
+reducing the search cost by a large margin. However, searching for the optimal learning rate on proxy
+models can still be resource-consuming, and the optimal learning rate may shift across model sizes in
+complicated model designs.
+Auto Hyperparameter Search. This line of work treats hyperparameter search as an optimization
+problem. Since learning rate is a non-differentiable variable in model training, researchers propose to
+search for optimal learning rates via grid/random search [4], Bayesian optimization [41], multi-armed
+bandit algorithm [28], evolution-based method [23], reinforcement learning [36], etc. Nevertheless,
+despite the search cost reduction compared with brutal search, these methods still require extensive
+independent runs to establish the underlying optimal learning rate prediction model.
+It is worth noticing that a recent work Hypergradient Descent (HD) [3] also conducts online LR
+adjustments. However, HD serves as a learning rate scheduler in model training and is only verified
+to be effective against constant schedulers in small neural networks. AdaLRS differs from HD in that
+our method is a LR search algorithm which is compatible with modern base LRSs, such as cosine
+and WSD schedulers, and is examined to be effective for modern foundation model pretraining.
+5 Conclusions
+In this paper, we propose AdaLRS, an online optimal learning rate search algorithm which optimizes
+the loss descent velocity to approximate the optimal learning rate. To validate this algorithm, we
+provide both theoretical and experimental analyzes to show the convexity of foundation model
+pretraining loss and its slope, as well as their shared optimum in LR. We also provide convergence
+and complexity analysis of AdaLRS to show its effectiveness and efficiency. Experiments in a series
+of foundation model pretraining tasks demonstrates that AdaLRS effectively adjusts inappropriate
+learning rates to the vicinity of the optimum in a single run and accelerates model convergence speed
+by a large margin. Starting from excessively small learning rates, AdaLRS achieves comparable and
+even superior performance with baseline models trained with near-optimal learning rates. AdaLRS
+is validated to improve model performance with varying model sizes, training paradigms, and base
+schedulers, exhibiting promising potential to be applied in unexplored pretraining tasks. We refer to
+Appendix C for the discussion of the limitations.
+10
+References
+[1] Josh Achiam, Steven Adler, Sandhini Agarwal, Lama Ahmad, Ilge Akkaya, Florencia Leoni
+Aleman, Diogo Almeida, Janko Altenschmidt, Sam Altman, Shyamal Anadkat, et al. Gpt-4
+technical report. arXiv preprint arXiv:2303.08774, 2023. 1
+[2] Jinze Bai, Shuai Bai, Shusheng Yang, Shijie Wang, Sinan Tan, Peng Wang, Junyang Lin, Chang
+Zhou, and Jingren Zhou. Qwen-vl: A frontier large vision-language model with versatile
+abilities. arXiv preprint arXiv:2308.12966, 2023. 9
+[3] Atilim Gunes Baydin, Robert Cornish, David Martinez Rubio, Mark Schmidt, and Frank Wood.
+Online learning rate adaptation with hypergradient descent. arXiv preprint arXiv:1703.04782,
+2017. 10
+[4] James Bergstra and Yoshua Bengio. Random search for hyper-parameter optimization. The
+journal of machine learning research, 13(1):281–305, 2012. 2, 10
+[5] Xiao Bi, Deli Chen, Guanting Chen, Shanhuang Chen, Damai Dai, Chengqi Deng, Honghui
+Ding, Kai Dong, Qiushi Du, Zhe Fu, et al. Deepseek llm: Scaling open-source language models
+with longtermism. arXiv preprint arXiv:2401.02954, 2024. 1, 10
+[6] Ali Furkan Biten, Ruben Tito, Lluis Gomez, Ernest Valveny, and Dimosthenis Karatzas. Ocr-idl:
+Ocr annotations for industry document library dataset. In European Conference on Computer
+Vision, pages 241–252. Springer, 2022. 6
+[7] Åke Björck. Least squares methods. Handbook of numerical analysis, 1:465–652, 1990. 2, 15
+[8] Johan Bjorck, Alon Benhaim, Vishrav Chaudhary, Furu Wei, and Xia Song. Scaling optimal lr
+across token horizons. arXiv preprint arXiv:2409.19913, 2024. 10
+[9] Tom Brown, Benjamin Mann, Nick Ryder, Melanie Subbiah, Jared D Kaplan, Prafulla Dhariwal,
+Arvind Neelakantan, Pranav Shyam, Girish Sastry, Amanda Askell, et al. Language models are
+few-shot learners. Advances in neural information processing systems, 33:1877–1901, 2020. 10
+[10] Lin Chen, Jinsong Li, Xiaoyi Dong, Pan Zhang, Yuhang Zang, Zehui Chen, Haodong Duan, Jiaqi
+Wang, Yu Qiao, Dahua Lin, et al. Are we on the right way for evaluating large vision-language
+models? arXiv preprint arXiv:2403.20330, 2024. 6
+[11] Zhe Chen, Weiyun Wang, Yue Cao, Yangzhou Liu, Zhangwei Gao, Erfei Cui, Jinguo Zhu, Shen-
+glong Ye, Hao Tian, Zhaoyang Liu, et al. Expanding performance boundaries of open-source
+multimodal models with model, data, and test-time scaling. arXiv preprint arXiv:2412.05271,
+2024. 1, 9
+[12] Zhe Chen, Weiyun Wang, Hao Tian, Shenglong Ye, Zhangwei Gao, Erfei Cui, Wenwen Tong,
+Kongzhi Hu, Jiapeng Luo, Zheng Ma, et al. How far are we to gpt-4v? closing the gap to
+commercial multimodal models with open-source suites. arXiv preprint arXiv:2404.16821,
+2024. 1
+[13] Zhe Chen, Jiannan Wu, Wenhai Wang, Weijie Su, Guo Chen, Sen Xing, Muyan Zhong, Qinglong
+Zhang, Xizhou Zhu, Lewei Lu, Bin Li, Ping Luo, Tong Lu, Yu Qiao, and Jifeng Dai. Internvl:
+Scaling up vision foundation models and aligning for generic visual-linguistic tasks. arXiv
+preprint arXiv:2312.14238, 2023. 6
+[14] Jacob Devlin, Ming-Wei Chang, Kenton Lee, and Kristina Toutanova. Bert: Pre-training of
+deep bidirectional transformers for language understanding. arXiv preprint arXiv:1810.04805,
+2018. 10
+[15] Nolan Dey, Gurpreet Gosal, Hemant Khachane, William Marshall, Ribhu Pathria, Marvin Tom,
+Joel Hestness, et al. Cerebras-gpt: Open compute-optimal language models trained on the
+cerebras wafer-scale cluster. arXiv preprint arXiv:2304.03208, 2023. 10
+[16] Hongyuan Dong, Zijian Kang, Weijie Yin, Xiao Liang, Chao Feng, and Jiao Ran. Scalable
+vision language model training via high quality data curation. arXiv preprint arXiv:2501.05952,
+2025. 1, 3, 6
+11
+[17] Hongyuan Dong, Jiawen Li, Bohong Wu, Jiacong Wang, Yuan Zhang, and Haoyuan Guo.
+Benchmarking and improving detail image caption. arXiv preprint arXiv:2405.19092, 2024. 6
+[18] Xavier Glorot and Yoshua Bengio. Understanding the difficulty of training deep feedforward
+neural networks. In Proceedings of the thirteenth international conference on artificial intel-
+ligence and statistics, pages 249–256. JMLR Workshop and Conference Proceedings, 2010.
+6
+[19] Shuhao Gu, Jialing Zhang, Siyuan Zhou, Kevin Yu, Zhaohu Xing, Liangdong Wang, Zhou Cao,
+Jintao Jia, Zhuoyi Zhang, Yixuan Wang, et al. Infinity-mm: Scaling multimodal performance
+with large-scale and high-quality instruction data. arXiv preprint arXiv:2410.18558, 2024. 6
+[20] Ankush Gupta, Andrea Vedaldi, and Andrew Zisserman. Synthetic data for text localisation in
+natural images. In IEEE Conference on Computer Vision and Pattern Recognition, 2016. 6
+[21] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun. Delving deep into rectifiers:
+Surpassing human-level performance on imagenet classification. In Proceedings of the IEEE
+international conference on computer vision, pages 1026–1034, 2015. 6
+[22] Shengding Hu, Yuge Tu, Xu Han, Chaoqun He, Ganqu Cui, Xiang Long, Zhi Zheng, Yewei
+Fang, Yuxiang Huang, Weilin Zhao, et al. Minicpm: Unveiling the potential of small language
+models with scalable training strategies. arXiv preprint arXiv:2404.06395, 2024. 8, 10
+[23] Max Jaderberg, Valentin Dalibard, Simon Osindero, Wojciech M Czarnecki, Jeff Donahue, Ali
+Razavi, Oriol Vinyals, Tim Green, Iain Dunning, Karen Simonyan, et al. Population based
+training of neural networks. arXiv preprint arXiv:1711.09846, 2017. 10
+[24] Jared Kaplan, Sam McCandlish, Tom Henighan, Tom B Brown, Benjamin Chess, Rewon Child,
+Scott Gray, Alec Radford, Jeffrey Wu, and Dario Amodei. Scaling laws for neural language
+models. arXiv preprint arXiv:2001.08361, 2020. 1, 10
+[25] Weixian Lei, Jiacong Wang, Haochen Wang, Xiangtai Li, Jun Hao Liew, Jiashi Feng, and Zilong
+Huang. The scalability of simplicity: Empirical analysis of vision-language learning with a
+single transformer. arXiv preprint arXiv:2504.10462, 2025. 1
+[26] Houyi Li, Wenzhen Zheng, Jingcheng Hu, Qiufeng Wang, Hanshan Zhang, Zili Wang, Shi-
+jie Xuyang, Yuantao Fan, Shuigeng Zhou, Xiangyu Zhang, et al. Predictable scale: Part
+i–optimal hyperparameter scaling law in large language model pretraining. arXiv preprint
+arXiv:2503.04715, 2025. 1, 10
+[27] Jijie Li, Li Du, Hanyu Zhao, Bo-wen Zhang, Liangdong Wang, Boyan Gao, Guang Liu, and
+Yonghua Lin. Infinity instruct: Scaling instruction selection and synthesis to enhance language
+models. arXiv preprint arXiv:2506.11116, 2025. 6
+[28] Lisha Li, Kevin Jamieson, Giulia DeSalvo, Afshin Rostamizadeh, and Ameet Talwalkar. Hy-
+perband: A novel bandit-based approach to hyperparameter optimization. Journal of Machine
+Learning Research, 18(185):1–52, 2018. 2, 10
+[29] Aixin Liu, Bei Feng, Bing Xue, Bingxuan Wang, Bochao Wu, Chengda Lu, Chenggang Zhao,
+Chengqi Deng, Chenyu Zhang, Chong Ruan, et al. Deepseek-v3 technical report. arXiv preprint
+arXiv:2412.19437, 2024. 1
+[30] Haotian Liu, Chunyuan Li, Qingyang Wu, and Yong Jae Lee. Visual instruction tuning. Advances
+in neural information processing systems, 36, 2024. 6
+[31] Yuliang Liu, Zhang Li, Mingxin Huang, Biao Yang, Wenwen Yu, Chunyuan Li, Xu-Cheng Yin,
+Cheng-Lin Liu, Lianwen Jin, and Xiang Bai. Ocrbench: on the hidden mystery of ocr in large
+multimodal models. Science China Information Sciences, 67(12):220102, 2024. 6
+[32] Ilya Loshchilov and Frank Hutter. Sgdr: Stochastic gradient descent with warm restarts. arXiv
+preprint arXiv:1608.03983, 2016. 6
+[33] Yun Luo, Zhen Yang, Fandong Meng, Yafu Li, Jie Zhou, and Yue Zhang. An empirical study of
+catastrophic forgetting in large language models during continual fine-tuning. arXiv preprint
+arXiv:2308.08747, 2023. 9
+12
+[34] Minesh Mathew, Dimosthenis Karatzas, and CV Jawahar. Docvqa: A dataset for vqa on
+document images. In Proceedings of the IEEE/CVF winter conference on applications of
+computer vision, pages 2200–2209, 2021. 6
+[35] Brandon McKinzie, Zhe Gan, Jean-Philippe Fauconnier, Sam Dodge, Bowen Zhang, Philipp
+Dufter, Dhruti Shah, Xianzhi Du, Futang Peng, Anton Belyi, et al. Mm1: methods, analysis and
+insights from multimodal llm pre-training. In European Conference on Computer Vision, pages
+304–323. Springer, 2024. 1, 10
+[36] Othmane Mounjid and Charles-Albert Lehalle. Improving reinforcement learning algorithms:
+Towards optimal learning rate policies. Mathematical Finance, 34(2):588–621, 2024. 10
+[37] Marius-Constantin Popescu, Valentina E Balas, Liliana Perescu-Popescu, and Nikos Mastorakis.
+Multilayer perceptron and neural networks. WSEAS Transactions on Circuits and Systems,
+8(7):579–588, 2009. 10
+[38] Fabian Schaipp, Alexander Hägele, Adrien Taylor, Umut Simsekli, and Francis Bach. The
+surprising agreement between convex optimization theory and learning-rate scheduling for large
+model training. arXiv preprint arXiv:2501.18965, 2025. 2
+[39] Yikang Shen, Matthew Stallone, Mayank Mishra, Gaoyuan Zhang, Shawn Tan, Aditya Prasad,
+Adriana Meza Soria, David D Cox, and Rameswar Panda. Power scheduler: A batch size and
+token number agnostic learning rate scheduler. arXiv preprint arXiv:2408.13359, 2024. 1
+[40] Amanpreet Singh, Vivek Natarjan, Meet Shah, Yu Jiang, Xinlei Chen, Devi Parikh, and Marcus
+Rohrbach. Towards vqa models that can read. In Proceedings of the IEEE Conference on
+Computer Vision and Pattern Recognition, pages 8317–8326, 2019. 6
+[41] Jasper Snoek, Hugo Larochelle, and Ryan P Adams. Practical bayesian optimization of machine
+learning algorithms. Advances in neural information processing systems, 25, 2012. 2, 10
+[42] Daria Soboleva, Faisal Al-Khateeb, Robert Myers, Jacob R Steeves, Joel
+Hestness, and Nolan Dey. SlimPajama: A 627B token cleaned and
+deduplicated version of RedPajama. https://www.cerebras.net/blog/
+slimpajama-a-627b-token-cleaned-and-deduplicated-version-of-redpajama,
+2023. 3, 6
+[43] Qwen Team. Qwen2.5: A party of foundation models, September 2024. 3, 6
+[44] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N Gomez,
+Łukasz Kaiser, and Illia Polosukhin. Attention is all you need. Advances in neural information
+processing systems, 30, 2017. 10
+[45] Zilong Wang, Mingjie Zhan, Xuebo Liu, and Ding Liang. Docstruct: A multimodal method
+to extract hierarchy structure in document for general form understanding. arXiv preprint
+arXiv:2010.11685, 2020. 6
+[46] An Yang, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chengyuan
+Li, Dayiheng Liu, Fei Huang, Haoran Wei, et al. Qwen2. 5 technical report. arXiv preprint
+arXiv:2412.15115, 2024. 1
+[47] Dingkang Yang, Dongling Xiao, Jinjie Wei, Mingcheng Li, Zhaoyu Chen, Ke Li, and Lihua
+Zhang. Improving factuality in large language models via decoding-time hallucinatory and truth-
+ful comparators. In Proceedings of the AAAI Conference on Artificial Intelligence, volume 39,
+pages 25606–25614, 2025. 6
+[48] Greg Yang and Edward J Hu. Tensor programs iv: Feature learning in infinite-width neural
+networks. In International Conference on Machine Learning, pages 11727–11737. PMLR,
+2021. 1, 10
+[49] Greg Yang, Edward J Hu, Igor Babuschkin, Szymon Sidor, Xiaodong Liu, David Farhi, Nick
+Ryder, Jakub Pachocki, Weizhu Chen, and Jianfeng Gao. Tensor programs v: Tuning large
+neural networks via zero-shot hyperparameter transfer. arXiv preprint arXiv:2203.03466, 2022.
+1, 10
+13
+[50] Yuan Yao, Tianyu Yu, Ao Zhang, Chongyi Wang, Junbo Cui, Hongji Zhu, Tianchi Cai, Haoyu
+Li, Weilin Zhao, Zhihui He, et al. Minicpm-v: A gpt-4v level mllm on your phone. arXiv
+preprint arXiv:2408.01800, 2024. 1, 9
+[51] Weihao Yu, Zhengyuan Yang, Linjie Li, Jianfeng Wang, Kevin Lin, Zicheng Liu, Xinchao Wang,
+and Lijuan Wang. Mm-vet: Evaluating large multimodal models for integrated capabilities. In
+International conference on machine learning. PMLR, 2024. 6
+14
+A AdaLRS Algorithm
+In this section, we show the workflow of the proposed AdaLRS algorithm in detail. As shown in
+Algorithm 1, AdaLRS tracks the velocity of loss descent in pretraining tasks and computes the velocity
+as the loss curve slope via the least squares method [7]. Learning rate upscaling is triggered when the
+velocity decays, followed by several validation steps to measure the loss descent velocity after LR
+adjustment. We then compare the loss descent velocity after LR adjustment with that corresponding
+to similar loss values before upscaling. If the velocity becomes larger, the upscaling adjustment is
+retained; otherwise, the model and optimizer states are restored to the exact step before LR upscaling,
+followed by a LR downscaling adjustment instead. Restoring training states is designed to stabilize
+the training process, where the upscaled learning rate may disrupt model parameter distribution
+during training. After several loops of learning rate adjustment, the resulting learning rate eventually
+falls in the neighborhood of the optimum.
+Algorithm 1: Adaptive Learning Rate Scheduling (AdaLRS)
+Input: Initial learning rate η0, Upscale factor α > 1, Downscale factor β > 1 (gcd(α, β) = 1),
+Scale decay factor λ < 1, Loss slope inspection window size k, Loss slope decay
+threshold 0 < θ < 1, Loss slope estimation error e, AdaLRS start and end step tstart, tend
+Output: Optimal learning rate η∗
+Function AdaLRS(η0, α, β, k, θ, tstart, tend)
+Initialize: t ← 0, ηt ← η0, θ ← θ0
+Initialize loss history H ← ∅
+while tstart < t < tend do
+// 1.Collect loss observations
+Run k training steps with {ηt, ..., ηt+k}
+Record losses {lt, ..., lt+k}
+Update H ← H ∪ {lt, ..., lt+k}
+// 2.Calculate loss descent velocity
+vt ← least_square_fit({(1, lt), ..., (k, lt+k)})
+// 3.Check velocity degradation
+if |H| ≥ 2k and vt < vt−k · θ then
+// Trigger upscale phase
+Run k up-scaling steps with ηtemp gradually up-scaled to αηt
+// Find comparable historical records
+Run another k validation steps with loss records Lnew = {lt+2k+1, ..., lt+3k}
+Lref ← argmin
+L⊆H
+| ¯L − ¯Lnew|
+// Compare velocities
+if vnew > vref + 2e then
+ηt+k ← max(αλt, 1)ηt // Keep up-scaled LR
+else if vnew < vref − 2e then
+ηt+k ← ηt max(βλt ,1) // Downscale after failed upscale
+Restore model states to step t + k
+else
+Restore model states to step t + k
+H, θ ← ∅, θ0
+else if |H| ≥ 2k and vt, vt−k < 0 then
+ηt+k ← ηt max(βλt ,1) // Downscale if loss rises consecutively
+H, θ ← ∅, θ0 Restore model states to step t + k
+else
+ηt+k ← ηt // Maintain current LR
+θ ← θ+1 2 // Narrow the decay threshold
+t ← t + k
+return ηt
+15
+In the algorithm pseudo code, we omit the following details for presentation simplicity: 1) the
+learning rate ηt is updated by a base scheduler according to the training step t, multiplied by a scaling
+factor from AdaLRS; 2) during learning rate up-scaling, an early stopping mechanism is triggered if
+the training loss elevates to be higher than the maximum loss value in loss history; 3) for corner cases
+where min
+L⊆H
+| ¯L − ¯Lnew| exceeds a certain threshold, LR up-scaling or down-scaling are triggered if
+the resulted training loss is higher or lower than all history records.
+B Proof for the Validity of LR Scaling Factor Values
+In this section, we demonstrate the validity of the multiplicatively independent design of LR scaling
+factors.
+Theorem B.1. Let α, β > 1 be multiplicatively independent real numbers (for all integers m, n,
+αm = βn =⇒ m = n = 0), for any positive rational number r and ϵ > 0, there exist integers
+m, n ≥ 0, such that:
+|αmβ−n − r| < ϵ. (9)
+We start by pointing out that ln α ln β is irrational. This is rather straightforward because if ln α ln β is
+rational, then αq = βp, where p, q are positive integers, which contradicts with the multiplicatively
+independent design, and thus ln α ln β must be irrational.
+Then we apply Kronecker’s Theorem. Let θ = ln α ln β . For any real number c and ϵ′ > 0, there exist
+integers m, n ∈ N such that |mθ − n − c| < ϵ′. Choose c = ln r ln β . Then there exist m, n ∈ N
+satisfying: ⏐⏐⏐⏐m ln α ln β − n − ln r ln β ⏐⏐⏐⏐ < ϵ′. (10)
+Multiplying through by ln β, we get:
+|m ln α − n ln β − ln r| < ϵ′ ln β. (11)
+Finally, let ϵ′ = ϵ |q| ln β , for sufficiently small ϵ′, by the continuity of the exponential function: ⏐⏐⏐⏐ αm βn − r ⏐⏐⏐⏐ = |r| · ⏐⏐em ln α−n ln β−ln r − 1 ⏐⏐ . (12)
+Using Equation 11, we bound: ⏐⏐⏐⏐ αm βn − r ⏐⏐⏐⏐ < |r| · ϵ′ ln β = ϵ, (13)
+which proves Theorem B.1.
+C Limitations
+Despite the promising optimal learning rate search effectiveness and performance improvement,
+AdaLRS fails to achieve comparable results with appropriate LR baselines with excessively large
+LR settings. As discussed in Section 3.2 and Section 3.6, we attribute this problem to the disruptive
+parameter updates performed by large learning rates. This result restricts the application of AdaLRS
+on arbitrary LR settings. We recommend to apply AdaLRS with relatively small initial learning rates
+for optimal performance, which is validated to work smoothly in both from-scratch and continual
+pretraining, and leave this problem to be solved in future works.
+Moreover, the design of AdaLRS prioritizes the generalizability to unexplored foundation model
+pretraining tasks, and therefore we do not study the extent to which AdaLRS can approximate the
+optimal LR in this work. We will explore the impact of the scaling factor designs and learning rate
+search ranges to demonstrate the fine-grained convergence of AdaLRS in our future work.
+We also point out that the near-optimal learning rates used in Fit LR experiments in Section 3 are
+obtained from grid search pilot experiments. We search for the optimal LR setting with exponentially
+larger LR in a given range, such as [2e − 6, 4e − 6, 8e − 6, 2e − 5, ..., 8e − 3] for LLM experiments.
+Although sufficiently precise for our experiments, the resulting approximated search result may
+introduce slight variance in optimal LR estimation.
+16

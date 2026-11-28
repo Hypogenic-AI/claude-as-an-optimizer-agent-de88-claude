@@ -1,0 +1,480 @@
+"""Segmented LM pretraining harness with pluggable in-training controllers.
+
+Every run (static, frozen, rule, random, Claude agent) uses this same loop.
+Budget accounting: `tokens_total` counts every training token processed, including
+branch probes and work later discarded by rollbacks. Schedule progress p = tokens_total/budget,
+so probes consume schedule horizon. Decisions use the agent-visible validation split only.
+"""
+import os
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+import argparse, copy, json, math, os, random, sys, time
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from model import build, ARCHS  # noqa: E402
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(ROOT, "datasets/fineweb10B_gpt2")
+B, T = 16, 1024
+TOK_PER_STEP = B * T
+BUDGET_STEPS = 400
+BUDGET = BUDGET_STEPS * TOK_PER_STEP  # 6,553,600 tokens per run (all arms)
+WARMUP = 20
+N_TRAIN_SHARDS = 10
+
+
+def load_bin(path):
+    return np.memmap(path, dtype=np.uint16, mode="r", offset=256 * 4)
+
+
+class Data:
+    def __init__(self, seed):
+        self.shards = [load_bin(os.path.join(DATA, f"fineweb_train_{i:06d}.bin")) for i in range(1, N_TRAIN_SHARDS + 1)]
+        self.seed = seed
+        self.val = load_bin(os.path.join(DATA, "splits/agent_val_000000.bin"))
+
+    def batch(self, stream, k, device):
+        """Deterministic batch k of a stream (0=main trajectory, 1+=probe streams). Same seed = same data order."""
+        rng = np.random.default_rng([self.seed, stream, k])
+        xs = []
+        for _ in range(B):
+            s = self.shards[rng.integers(len(self.shards))]
+            o = int(rng.integers(0, len(s) - T - 1))
+            xs.append(np.asarray(s[o:o + T + 1], dtype=np.int64))
+        a = torch.from_numpy(np.stack(xs)).to(device, non_blocking=True)
+        return a[:, :-1], a[:, 1:]
+
+    def val_batches(self, n, device):
+        out = []
+        for i in range(n):
+            a = np.asarray(self.val[i * B * T:(i + 1) * B * T + 1], dtype=np.int64)
+            x = torch.from_numpy(a[:-1].reshape(B, T)).to(device)
+            y = torch.from_numpy(a[1:].reshape(B, T)).to(device)
+            out.append((x, y))
+        return out
+
+
+def lr_at(rec, step, p):
+    """WSD / cosine schedule as a function of budget progress p (all tokens counted)."""
+    peak = rec["peak_lr"]
+    if step < WARMUP:
+        return peak * (step + 1) / WARMUP
+    ds = rec["decay_start"]
+    if p < ds:
+        return peak
+    q = min(1.0, (p - ds) / max(1e-9, 1.0 - ds))
+    shape = rec.get("decay_shape", "linear")
+    f = {"linear": 1 - q, "cosine": 0.5 * (1 + math.cos(math.pi * q)), "sqrt": 1 - math.sqrt(q)}[shape]
+    mr = rec.get("min_lr_ratio", 0.0)
+    return peak * (mr + (1 - mr) * f)
+
+
+def make_opt(model, rec):
+    decay, no_decay = [], []
+    for n, p_ in model.named_parameters():
+        (decay if p_.dim() >= 2 else no_decay).append(p_)
+    return torch.optim.AdamW([{"params": decay, "weight_decay": rec["wd"]}, {"params": no_decay, "weight_decay": 0.0}],
+                             lr=rec["peak_lr"], betas=(0.9, rec.get("beta2", 0.95)), eps=1e-8, fused=torch.cuda.is_available())
+
+
+@torch.no_grad()
+def evaluate(model, vb):
+    model.eval()
+    tot = 0.0
+    for x, y in vb:
+        for xm, ym in ((x[:B // 2], y[:B // 2]), (x[B // 2:], y[B // 2:])):
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                lg = model(xm)
+            tot += 0.5 * F.cross_entropy(lg.float().reshape(-1, lg.size(-1)), ym.reshape(-1)).item()
+            del lg
+    model.train()
+    return tot / len(vb)
+
+
+class Trainer:
+    def __init__(self, arch, seed, rec, device="cuda"):
+        torch.manual_seed(seed); np.random.seed(seed); random.seed(seed)
+        self.device, self.arch, self.seed = device, arch, seed
+        self.model = build(arch).to(device)
+        self.rec = dict(rec)
+        self.opt = make_opt(self.model, self.rec)
+        self.data = Data(seed)
+        self.vb = self.data.val_batches(12, device)       # decision-time val (197K tokens)
+        self.vb_final = self.data.val_batches(32, device)  # final val (524K tokens)
+        self.step = 0          # optimizer steps on the main trajectory (data index)
+        self.tokens_total = 0  # ALL training tokens processed (main + probes + discarded)
+        self.hist = []         # per-step logs
+        self.evals = []        # (tokens_total, step, val)
+        self.ema = None
+        self.ema_beta = 0.9    # applied every 5 steps (~50-step horizon)
+        self.final_mode = {"mode": "last"}
+        self.snapshots = []    # list of dicts: decision index, step, model (cpu), opt (cpu), rec
+        self.probe_streams = 0
+
+    @property
+    def p(self):
+        return self.tokens_total / BUDGET
+
+    def accum(self):
+        return int(self.rec.get("batch_mult", 1))
+
+    def train_step(self, model=None, opt=None, rec=None, stream=0, k=None, step_for_sched=None, log=True):
+        model = model or self.model; opt = opt or self.opt; rec = rec or self.rec
+        acc = int(rec.get("batch_mult", 1))
+        step_s = self.step if step_for_sched is None else step_for_sched
+        lr = lr_at(rec, step_s, self.p)
+        for g in opt.param_groups:
+            g["lr"] = lr
+        opt.param_groups[0]["weight_decay"] = rec["wd"]
+        tl = 0.0
+        for a in range(acc):
+            kk = (self.step if k is None else k) * 4 + a
+            x, y = self.data.batch(stream, kk, self.device)
+            for xm, ym in ((x[:B // 2], y[:B // 2]), (x[B // 2:], y[B // 2:])):  # 2 micro-batches (memory)
+                with torch.autocast("cuda", dtype=torch.bfloat16):
+                    lg = model(xm)
+                loss = F.cross_entropy(lg.float().reshape(-1, lg.size(-1)), ym.reshape(-1)) / (acc * 2)
+                loss.backward()
+                tl += loss.item()
+                del lg, loss
+        clip = rec.get("clip", 1.0)
+        gn = torch.nn.utils.clip_grad_norm_(model.parameters(), clip if clip and clip > 0 else 1e9).item()
+        opt.step(); opt.zero_grad(set_to_none=True)
+        self.tokens_total += TOK_PER_STEP * acc
+        if log:
+            self.hist.append(dict(step=self.step, tokens_total=self.tokens_total, loss=tl, lr=lr, gnorm=gn,
+                                  clipped=bool(clip and gn > clip)))
+        return tl, gn
+
+    def update_ema(self):
+        if self.step % 5:
+            return
+        with torch.no_grad():
+            if self.ema is None:
+                self.ema = [p_.detach().clone() for p_ in self.model.parameters()]
+            else:
+                for e, p_ in zip(self.ema, self.model.parameters()):
+                    e.lerp_(p_.detach(), 1 - self.ema_beta)
+
+    def can_step(self):
+        return self.tokens_total + TOK_PER_STEP * self.accum() <= BUDGET
+
+    # ---------- snapshots / tools ----------
+    def snapshot(self, di):
+        self.snapshots.append(dict(decision=di, step=self.step, tokens_total=self.tokens_total,
+                                   model={k: v.detach().to("cpu", copy=True) for k, v in self.model.state_dict().items()},
+                                   opt=None,
+                                   rec=dict(self.rec), val=self.evals[-1][2] if self.evals else None))
+        # optimizer state only for the last 3 snapshots (rollback targets); weights kept for last 5 (averaging)
+        self.snapshots[-1]["opt"] = _cpu(self.opt.state_dict())
+        for s in self.snapshots[:-3]:
+            s["opt"] = None
+        if len(self.snapshots) > 5:
+            self.snapshots.pop(0)
+
+    def eval_weights(self, sd=None, params=None):
+        m = copy.deepcopy(self.model)
+        if sd is not None:
+            m.load_state_dict(sd)
+        if params is not None:
+            with torch.no_grad():
+                for q, e in zip(m.parameters(), params):
+                    q.copy_(e)
+        v = evaluate(m, self.vb)
+        del m
+        return v
+
+    def avg_state(self, k):
+        snaps = self.snapshots[-k:]
+        cur = self.model.state_dict()
+        out = {}
+        for name, v in cur.items():
+            acc = v.detach().float().clone()
+            for s in snaps:
+                acc += s["model"][name].to(v.device).float()
+            out[name] = (acc / (len(snaps) + 1)).to(v.dtype)
+        return out
+
+    def tool_ema_eval(self):
+        return None if self.ema is None else round(self.eval_weights(params=self.ema), 4)
+
+    def tool_avg_eval(self, k):
+        k = max(1, min(int(k), len(self.snapshots)))
+        if not self.snapshots:
+            return None
+        return round(self.eval_weights(sd=self.avg_state(k)), 4)
+
+    def tool_branch_probe(self, configs, steps):
+        """Branch from the current state, train `steps` steps per config on the upcoming main-trajectory
+        data, report val loss. Probe tokens count against the run budget."""
+        steps = int(max(5, min(40, steps)))
+        res = []
+        for c in configs[:3]:
+            if self.tokens_total + steps * TOK_PER_STEP * int(c.get("batch_mult", self.accum())) > BUDGET * 0.97:
+                res.append(dict(config=c, error="insufficient budget")); continue
+            m = copy.deepcopy(self.model); o = make_opt(m, self.rec); o.load_state_dict(self.opt.state_dict())
+            r = dict(self.rec)
+            r = apply_ops(r, [dict(c, op=c.get("op", "set_params"))], self, dry=True)
+            losses = []
+            for i in range(steps):
+                tl, _ = self.train_step(model=m, opt=o, rec=r, stream=0, k=self.step + i,
+                                        step_for_sched=self.step + i, log=False)
+                losses.append(tl)
+            v = evaluate(m, self.vb)
+            res.append(dict(config=c, steps=steps, val_loss=round(v, 4), train_loss_last10=round(float(np.mean(losses[-10:])), 4),
+                            tokens_cost=steps * TOK_PER_STEP * int(r.get("batch_mult", 1))))
+            del m, o
+        torch.cuda.empty_cache()
+        return res
+
+    def rollback(self, di):
+        cands = [s for s in self.snapshots if s["decision"] == di and s["opt"] is not None]
+        if not cands:
+            return False
+        s = cands[-1]
+        self.model.load_state_dict({k: v.to(self.device) for k, v in s["model"].items()})
+        self.opt.load_state_dict(s["opt"])
+        self.step = s["step"]  # data index rewinds; tokens_total does NOT (discarded work still counts)
+        self.ema = None
+        return True
+
+    # ---------- state report for controllers ----------
+    def report(self, last_di_step):
+        h = self.hist
+        seg = [x for x in h if x["step"] >= last_di_step] or h[-1:]
+        curve = [dict(step=x["step"], tok_M=round(x["tokens_total"] / 1e6, 2), loss=round(float(np.mean([y["loss"] for y in h[max(0, i - 9):i + 1]])), 4),
+                      lr=float(f"{x['lr']:.3g}")) for i, x in enumerate(h) if i % 20 == 19]
+        uw = {}
+        if self.snapshots:
+            ref = self.snapshots[-1]["model"]
+            cur = self.model.state_dict()
+            for name in ["wte.weight", "blocks.0.attn.qkv.weight", "blocks.5.mlp." + ("up" if self.model.llama else "fc") + ".weight",
+                         "blocks.11.attn.proj.weight", "lm_head.weight"]:
+                if name in cur:
+                    w = cur[name].float(); d = w - ref[name].to(w.device).float()
+                    uw[name] = float(f"{(d.norm() / (w.norm() + 1e-12)).item():.3g}")
+        gns = [x["gnorm"] for x in seg]
+        losses = [x["loss"] for x in seg]
+        spikes = int(sum(1 for i in range(5, len(losses)) if losses[i] > np.mean(losses[i - 5:i]) + 0.3))
+        return dict(
+            budget_tokens=BUDGET, tokens_total=self.tokens_total, progress=round(self.p, 4),
+            main_step=self.step, remaining_tokens=BUDGET - self.tokens_total,
+            current_recipe=self.rec, current_lr=float(f"{h[-1]['lr']:.4g}") if h else None,
+            val_history=[dict(tok_M=round(a / 1e6, 2), step=b, val=round(c, 4)) for a, b, c in self.evals],
+            train_curve_smoothed_every20=curve[-40:],
+            segment_stats=dict(train_loss_first=round(float(np.mean(losses[:5])), 4), train_loss_last=round(float(np.mean(losses[-5:])), 4),
+                               grad_norm_mean=round(float(np.mean(gns)), 3), grad_norm_max=round(float(np.max(gns)), 3),
+                               clip_rate=round(float(np.mean([x["clipped"] for x in seg])), 3), loss_spikes=spikes),
+            update_to_weight_ratio_since_last_decision=uw,
+            snapshots_available=[dict(decision=s["decision"], step=s["step"], val=s["val"], rollback_ok=s["opt"] is not None) for s in self.snapshots],
+            final_weights_mode=self.final_mode,
+        )
+
+    def final_state(self):
+        m = self.final_mode.get("mode", "last")
+        if m == "ema" and self.ema is not None:
+            mm = copy.deepcopy(self.model)
+            with torch.no_grad():
+                for q, e in zip(mm.parameters(), self.ema):
+                    q.copy_(e)
+            return mm.state_dict()
+        if m == "avg_last_k" and self.snapshots:
+            return self.avg_state(int(self.final_mode.get("k", 2)))
+        return self.model.state_dict()
+
+
+def _cpu(sd):
+    if isinstance(sd, dict):
+        return {k: _cpu(v) for k, v in sd.items()}
+    if isinstance(sd, list):
+        return [_cpu(v) for v in sd]
+    if torch.is_tensor(sd):
+        return sd.detach().to("cpu", copy=True)
+    return copy.deepcopy(sd)
+
+
+def apply_ops(rec, ops, tr, dry=False):
+    """Apply a list of action ops to a recipe (and, unless dry, to trainer state). Returns new recipe."""
+    rec = dict(rec)
+    for o in ops:
+        op = o.get("op")
+        if op in ("set_lr", "set_params") and "peak_lr" in o:
+            rec["peak_lr"] = float(np.clip(float(o["peak_lr"]), 1e-5, 2e-2))
+        if op in ("set_lr", "set_params") and "lr_mult" in o:
+            rec["peak_lr"] = float(np.clip(rec["peak_lr"] * float(o["lr_mult"]), 1e-5, 2e-2))
+        if op in ("start_decay", "set_params") and ("at_fraction" in o or o.get("now")):
+            af = o.get("at_fraction", "now")
+            af = tr.p if (af == "now" or o.get("now")) else float(af)
+            if af <= tr.p:  # starting decay now: rescale so lr continues from the current value smoothly
+                cur = lr_at(rec, tr.step, tr.p)
+                rec["peak_lr"] = cur if cur > 0 else rec["peak_lr"]
+                af = tr.p
+            rec["decay_start"] = float(np.clip(af, 0.0, 0.99))
+        if op in ("start_decay", "set_params"):
+            if "shape" in o and o["shape"] in ("linear", "cosine", "sqrt"):
+                rec["decay_shape"] = o["shape"]
+            if "min_lr_ratio" in o:
+                rec["min_lr_ratio"] = float(np.clip(float(o["min_lr_ratio"]), 0, 1))
+        if op in ("set_wd", "set_params") and ("wd" in o or "value" in o and op == "set_wd"):
+            rec["wd"] = float(np.clip(float(o.get("wd", o.get("value"))), 0, 1))
+        if op in ("set_clip", "set_params") and ("clip" in o or "value" in o and op == "set_clip"):
+            rec["clip"] = float(o.get("clip", o.get("value")))
+        if op in ("set_batch", "set_params") and "batch_mult" in o:
+            rec["batch_mult"] = int(np.clip(int(o["batch_mult"]), 1, 4))
+        if op in ("set_beta2", "set_params") and "beta2" in o:
+            rec["beta2"] = float(np.clip(float(o["beta2"]), 0.9, 0.999))
+        if not dry:
+            if op == "rollback":
+                tr.rollback(int(o.get("to_decision", -1)))
+            if op == "set_final_weights":
+                tr.final_mode = {"mode": o.get("mode", "last"), "k": int(o.get("k", 2))}
+    if not dry:
+        for g in tr.opt.param_groups:
+            g["betas"] = (0.9, rec.get("beta2", 0.95))
+    return rec
+
+
+def run(args, controller):
+    rec = json.loads(args.recipe)
+    tr = Trainer(args.arch, args.seed, rec)
+    t0 = time.time()
+    n_dec = int(round(1 / args.cadence)) - 1 if controller is not None else 0
+    dec_points = [(i + 1) * args.cadence for i in range(n_dec)]
+    di, last_dec_step, log = 0, 0, []
+    while tr.can_step():
+        tr.train_step()
+        tr.step += 1
+        tr.update_ema()
+        if controller is not None and di < len(dec_points) and tr.p >= dec_points[di] - 1e-9:
+            v = evaluate(tr.model, tr.vb)
+            tr.evals.append((tr.tokens_total, tr.step, v))
+            tr.snapshot(di)
+            rep = tr.report(last_dec_step)
+            td = time.time()
+            out = controller.decide(di, rep, tr)
+            ops = out["ops"]
+            tr.rec = apply_ops(tr.rec, ops, tr)
+            entry = dict(decision_index=di, tokens_seen=tr.tokens_total, progress=round(tr.p, 4), val_loss=round(v, 4),
+                         action=out["action"], action_args={"ops": ops} if ops else {}, tools_used=out.get("tools_used", []),
+                         tool_results=out.get("tool_results"), agent_backend=controller.backend, model=getattr(controller, "model", None),
+                         agent_tokens=out.get("agent_tokens", 0), wall_clock_s=round(time.time() - td, 1),
+                         rationale=out.get("rationale", ""), hypothesis=out.get("hypothesis", ""), recipe_after=dict(tr.rec))
+            log.append(entry)
+            with open(args.decision_log, "a") as f:
+                f.write(json.dumps(entry) + "\n")
+            print(f"[decision {di}] p={tr.p:.3f} val={v:.4f} action={out['action']} ops={ops} tools={entry['tools_used']}", flush=True)
+            di += 1; last_dec_step = tr.step
+        elif tr.step % 50 == 0:
+            print(f"step {tr.step} tok={tr.tokens_total/1e6:.1f}M loss={tr.hist[-1]['loss']:.4f} lr={tr.hist[-1]['lr']:.2e} gn={tr.hist[-1]['gnorm']:.2f} t={time.time()-t0:.0f}s", flush=True)
+    sd = tr.final_state()
+    m = copy.deepcopy(tr.model); m.load_state_dict(sd)
+    vfinal = evaluate(m, tr.vb_final)
+    vlast = evaluate(tr.model, tr.vb_final)
+    os.makedirs(os.path.dirname(args.ckpt), exist_ok=True)
+    torch.save(dict(arch=args.arch, cfg=ARCHS[args.arch], state_dict={k: v.detach().to("cpu", torch.bfloat16) for k, v in sd.items()},
+                    final_mode=tr.final_mode), args.ckpt)
+    summ = dict(arm=args.arm, arm_type=args.arm_type, arch=args.arch, seed=args.seed, checkpoint=os.path.relpath(args.ckpt, ROOT),
+                token_budget=BUDGET, tokens_processed_total=tr.tokens_total, main_steps=tr.step,
+                decision_log=os.path.relpath(args.decision_log, ROOT) if controller is not None else None,
+                val_loss=round(vfinal, 5), val_loss_last_weights=round(vlast, 5), final_mode=tr.final_mode,
+                start_recipe=rec, final_recipe=tr.rec, wall_s=round(time.time() - t0, 1), n_decisions=len(log),
+                agent_tokens_total=sum(e["agent_tokens"] for e in log), gpu=torch.cuda.get_device_name(0),
+                hist=[dict(s=x["step"], t=x["tokens_total"], l=round(x["loss"], 4), lr=x["lr"]) for x in tr.hist[::5]],
+                evals=tr.evals)
+    with open(args.summary, "w") as f:
+        json.dump(summ, f)
+    print("FINAL", json.dumps({k: summ[k] for k in ["arm", "seed", "val_loss", "tokens_processed_total", "wall_s"]}), flush=True)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--arm", required=True); ap.add_argument("--arm_type", required=True)
+    ap.add_argument("--arch", default="gpt2_small"); ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--recipe", required=True, help="JSON recipe")
+    ap.add_argument("--controller", default="none", choices=["none", "frozen", "rule", "random", "claude"])
+    ap.add_argument("--cadence", type=float, default=0.1)
+    ap.add_argument("--variant", default="full", help="agent design variant")
+    ap.add_argument("--model", default="claude-opus-5-5")
+    ap.add_argument("--budget_steps", type=int, default=None)
+    ap.add_argument("--out_dir", default="results")
+    a = ap.parse_args()
+    if a.budget_steps:
+        global BUDGET_STEPS, BUDGET
+        BUDGET_STEPS = a.budget_steps; BUDGET = BUDGET_STEPS * TOK_PER_STEP
+    name = f"{a.arm}_{a.arch}_s{a.seed}"
+    a.ckpt = os.path.join(ROOT, "results/ckpt", name + ".pt")
+    a.decision_log = os.path.join(ROOT, "results/decisions", name + ".jsonl")
+    a.summary = os.path.join(ROOT, a.out_dir, "runs", name + ".json")
+    os.makedirs(os.path.dirname(a.decision_log), exist_ok=True); os.makedirs(os.path.dirname(a.summary), exist_ok=True)
+    if os.path.exists(a.decision_log):
+        os.remove(a.decision_log)
+    torch.backends.cuda.matmul.allow_tf32 = True; torch.backends.cudnn.allow_tf32 = True
+    lockf = acquire_gpu_slot()
+    ctrl = None
+    if a.controller != "none":
+        from controllers import make_controller
+        ctrl = make_controller(a)
+    try:
+        run(a, ctrl)
+    except Exception:
+        import traceback; traceback.print_exc()
+        claim = os.path.join(ROOT, "results/claims", name)
+        if os.path.isdir(claim) and not os.path.exists(a.summary):
+            os.rmdir(claim)  # release the queue claim so a worker retries this run
+            print("RELEASED CLAIM (will be retried)", flush=True)
+        sys.exit(1)
+    lockf.close()
+    chain_next()
+
+
+def chain_next():
+    """After a run, continue with the next unclaimed item of results/queue2.json (added mid-session) in this process slot."""
+    import shlex
+    qf = os.path.join(ROOT, "results/queue2.json")
+    if not os.path.exists(qf):
+        return
+    for it in json.load(open(qf)):
+        c = os.path.join(ROOT, "results/claims", it["name"])
+        if os.path.exists(c):
+            continue
+        args = it.get("args")
+        if "followup" in it:
+            vals = {}
+            for lr in it["lrs"]:
+                f = os.path.join(ROOT, f"results/runs/adamw_{it['followup']}_lr{lr:g}_{it['arch']}_s0.json")
+                if os.path.exists(f):
+                    vals[lr] = json.load(open(f))["val_loss"]
+            if len(vals) < len(it["lrs"]):
+                continue
+            best = min(vals, key=vals.get)
+            rec = (dict(peak_lr=best, wd=0.1, clip=1.0, decay_start=0.6, decay_shape="linear", min_lr_ratio=0.0) if it["followup"] == "wsd"
+                   else dict(peak_lr=best, wd=0.1, clip=1.0, decay_start=0.05, decay_shape="cosine", min_lr_ratio=0.1))
+            args = f"--arm adamw_{it['followup']}_lr{best:g} --arm_type static --arch {it['arch']} --seed {it['seed']} --recipe '{json.dumps(rec)}'"
+        try:
+            os.mkdir(c)
+        except FileExistsError:
+            continue
+        print("CHAIN ->", it["name"], args, flush=True)
+        os.execv(sys.executable, [sys.executable, os.path.abspath(__file__)] + shlex.split(args))
+
+
+def acquire_gpu_slot(max_slots=3):
+    """Limit concurrent runs per physical GPU (memory). Blocks until one of max_slots flock slots is free."""
+    import fcntl, socket
+    gpu = os.environ.get("SLURM_JOB_ID", "x") + "_" + os.environ.get("CUDA_VISIBLE_DEVICES", "x").split(",")[0]
+    d = os.path.join(ROOT, "results/locks"); os.makedirs(d, exist_ok=True)
+    while True:
+        for i in range(max_slots):
+            f = open(os.path.join(d, f"{socket.gethostname()}_gpu{gpu}_{i}"), "w")
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return f
+            except OSError:
+                f.close()
+        time.sleep(5)
+
+
+if __name__ == "__main__":
+    main()
