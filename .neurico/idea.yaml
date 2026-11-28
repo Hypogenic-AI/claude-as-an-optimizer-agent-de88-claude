@@ -1,0 +1,135 @@
+idea:
+  title: 'Claude as an Optimizer Agent for Language Model Pretraining: Lowering Held-out
+    Loss at Fixed Compute'
+  domain: machine_learning
+  hypothesis: 'A strong LLM agent (Claude) can steer language-model pretraining while
+    it
+
+    runs. It inspects training dynamics, works with checkpoints and runs
+
+    budgeted experiments, then decides the next optimization step. At the
+
+    same token and compute budget, this should reach a lower held-out test
+
+    loss (cross-entropy / perplexity) than strong, well-tuned static recipes.
+
+    Start with GPT-2 small (124M) and then test whether the result carries
+
+    over to modern decoder architectures (Llama-style: RoPE, RMSNorm, SwiGLU,
+
+    no biases, optionally QK-norm) at similar and larger scale.
+
+    '
+  background:
+    description: "Language-model pretraining is long and expensive, its loss curves\
+      \ are\nsmooth and informative, and practitioners routinely intervene mid-run:\n\
+      they decide when to start the learning-rate decay in a\nwarmup-stable-decay\
+      \ (WSD) schedule, lower the LR after loss spikes, roll\nback past instabilities,\
+      \ change weight decay, gradient clipping or batch\nsize, switch optimizers (e.g.\
+      \ AdamW and Muon), and average checkpoints.\nThe primary target is held-out\
+      \ loss, which is much less noisy than\nclassification accuracy, so small agent\
+      \ effects should be measurable.\n\nThis idea follows an earlier study of Claude\
+      \ as an optimizer agent on\nCIFAR-10. Lessons from it that this run must build\
+      \ in:\n- The agent is Claude, used through the Claude Code CLI exactly the way\n\
+      \  NeuriCo uses it (`claude -p --output-format json --model ...`). The CLI\n\
+      \  is logged in on this cluster and works from GPU compute nodes. There is\n\
+      \  no ANTHROPIC_API_KEY. Do not use a small local model as the agent.\n- The\
+      \ key research axis is the agent's design: what INFORMATION it sees,\n  what\
+      \ TOOLS it can use to gather evidence, what ACTIONS it can take, and\n  how\
+      \ often it decides (decision cadence). Explore this space\n  deliberately and\
+      \ keep a table of the variants tried and their effect.\n- An agent that never\
+      \ acts is not a meaningful result. In the first\n  CIFAR-10 version Claude answered\
+      \ \"continue\" at 70 of 70 decisions and\n  ran zero probes. The prompt made\
+      \ inaction self-fulfilling (\"continue\n  unless evidence favours a change\"\
+      , \"probes cost compute\"), calls were\n  stateless, and look-ahead probes were\
+      \ too short to be informative.\n  Fixes that helped: memory of the agent's own\
+      \ past hypotheses and probe\n  results, pilot tables of full-horizon evidence,\
+      \ compound actions, and a\n  realistic starting recipe that leaves room to improve.\n\
+      - Use frequent decision points: every 10% of the budget, and every 5% as\n \
+      \ a variant, rather than every 20%.\n- Gains must come from the agent's in-training\
+      \ decisions. Upgrades to the\n  shared recipe, data or model lift every arm\
+      \ equally and are not\n  evidence for the idea. Always compare against a frozen-agent\
+      \ arm (same\n  harness, same start, every decision replaced by \"continue the\
+      \ planned\n  recipe\") and against the best fully tuned static recipe.\n- A\
+      \ realistic start: give the agent and frozen arms a recipe transferred\n  from\
+      \ a different budget or scale, as practitioners do (for example\n  hyperparameters\
+      \ tuned on a shorter run or a smaller model), while\n  static baselines are\
+      \ tuned at the full budget. Report both the gain\n  over frozen (fixing the\
+      \ transferred recipe) and the gain over the best\n  tuned static recipe (beating\
+      \ the optimum).\n- Count every token processed, including probes, branches and\
+      \ discarded\n  work, against the same budget for every arm. Make decisions on\
+      \ a\n  validation split only. Keep a separate held-out test split for final\n\
+      \  scoring.\n- Use paired seeds and confidence intervals. Report per-seed results.\n\
+      - Report every tool's usage rate. A tool the agent never uses is not an\n  exploration\
+      \ of the design space.\n- Storage limits: the project has a tight file-count\
+      \ (inode) quota.\n  Store tokenized data as a few large binary shards (e.g.\
+      \ uint16 .bin\n  files), not as many small files or an unpacked dataset cache.\
+      \ Delete\n  intermediate caches. Avoid cloning large repositories. Save few,\
+      \ large\n  checkpoints and keep only those needed.\n- The workspace is pushed\
+      \ to GitHub, which rejects files over 100 MB.\n  Keep datasets, shards and checkpoints\
+      \ out of git (git-ignored paths\n  such as datasets/, results/ckpt/, *.bin,\
+      \ *.pt).\n"
+  methodology:
+    approach: Compute-matched comparison of a Claude optimizer agent against tuned
+      static pretraining recipes, a frozen-agent ablation and non-LLM controllers,
+      on GPT-2 small and then modern decoder architectures, scored on held-out test
+      loss
+    steps:
+    - Build a segmented LM pretraining harness (nanoGPT / modded-nanogpt style) on
+      a standard web corpus subset (e.g. FineWeb or FineWeb-Edu), with fixed tokenized
+      train / validation / test shards, checkpoints, and a training-dynamics report
+      at each decision point
+    - 'Give the agent rich information: train and validation loss curves, gradient
+      norm and clipping rate, per-layer update-to-weight ratios, loss-spike and instability
+      indicators, learning-rate and schedule state, saved checkpoints with validation
+      loss, and its own past decisions and probe results'
+    - 'Give the agent tools: budgeted branches from checkpoints with alternative settings,
+      evaluated on validation loss, and checkpoint-average or EMA evaluations'
+    - 'Give the agent actions: change LR, set or move the WSD decay start and decay
+      shape, change weight decay, gradient clipping or batch size, switch optimizer
+      (AdamW / Muon / Lion), roll back or branch from a checkpoint, average checkpoints,
+      stop'
+    - Tune static baselines on validation at the full budget (AdamW with cosine and
+      WSD schedules, Muon, Lion)
+    - 'GPT-2 small (124M) at a fixed token budget, several paired seeds: Claude agent
+      vs tuned static recipes vs frozen agent vs rule-based and random controllers'
+    - Repeat on a modern Llama-style decoder at similar size, then at a larger size
+      if budget allows, to test transfer of the agent design
+    - Explore the agent design space (information / tools / actions / cadence) and
+      report which choices matter
+    baselines:
+    - Tuned AdamW with cosine schedule
+    - Tuned AdamW with warmup-stable-decay (WSD)
+    - Tuned Muon (with AdamW for embeddings and head)
+    - Tuned Lion
+    - 'Frozen agent: same harness and start, all decisions ''continue'''
+    - Rule-based controller with the same action space (e.g. reduce LR on plateau,
+      roll back on loss spike, start decay at a fixed point)
+    - Random controller with the same action space
+    metrics:
+    - Final held-out test loss (cross-entropy, nats per token) and perplexity at equal
+      total tokens
+    - Paired gain in test loss over the best tuned static recipe, with 95% confidence
+      interval
+    - Paired gain in test loss over the frozen agent
+    - Fraction of non-default agent actions, usage rate of each tool, and agent token
+      and wall-clock cost
+    - 'Optional: tokens-to-target-loss speedup versus the best static recipe'
+  constraints:
+    compute: gpu_required
+    dependencies:
+    - torch
+    - numpy
+    - tiktoken
+    - datasets
+    - Claude Code CLI (claude -p), already installed and logged in
+  metadata:
+    source: IdeaHub
+    source_url: https://hypogenic.ai/ideahub/idea/C8NKfhsA3Q4K0fOIRQ6l
+    author: Chenhao Tan
+    idea_id: claude_as_an_optimizer_agent_f_20261128_040217_6646f4ee
+    created_at: '2026-11-28T04:02:17.364565'
+    status: submitted
+    github_repo_name: claude-as-an-optimizer-agent-de88-claude
+    github_repo_url: https://github.com/Hypogenic-AI/claude-as-an-optimizer-agent-de88-claude
+    github_repo_private: false
