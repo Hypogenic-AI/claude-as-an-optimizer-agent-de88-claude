@@ -17,11 +17,12 @@ from model import build, ARCHS  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "datasets/fineweb10B_gpt2")
-B, T = 16, 1024
+B, T = 32, 1024          # 32 sequences x 1024 tokens = 32,768 tokens per optimizer step
+MICRO = 16               # micro-batch size (2 micro-batches per step)
 TOK_PER_STEP = B * T
-BUDGET_STEPS = 400
-BUDGET = BUDGET_STEPS * TOK_PER_STEP  # 6,553,600 tokens per run (all arms)
-WARMUP = 20
+BUDGET_STEPS = 9156
+BUDGET = BUDGET_STEPS * TOK_PER_STEP  # 300,023,808 tokens per run (all arms)
+WARMUP = 200
 N_TRAIN_SHARDS = 10
 
 
@@ -84,7 +85,7 @@ def evaluate(model, vb):
     model.eval()
     tot = 0.0
     for x, y in vb:
-        for xm, ym in ((x[:B // 2], y[:B // 2]), (x[B // 2:], y[B // 2:])):
+        for xm, ym in ((x[:MICRO], y[:MICRO]), (x[MICRO:], y[MICRO:])):
             with torch.autocast("cuda", dtype=torch.bfloat16):
                 lg = model(xm)
             tot += 0.5 * F.cross_entropy(lg.float().reshape(-1, lg.size(-1)), ym.reshape(-1)).item()
@@ -100,6 +101,8 @@ class Trainer:
         self.model = build(arch).to(device)
         self.rec = dict(rec)
         self.opt = make_opt(self.model, self.rec)
+        # torch.compile only the main-trajectory forward (probe branches use eager deep copies)
+        self.cmodel = torch.compile(self.model) if os.environ.get("NO_COMPILE") != "1" else None
         self.data = Data(seed)
         self.vb = self.data.val_batches(12, device)       # decision-time val (197K tokens)
         self.vb_final = self.data.val_batches(32, device)  # final val (524K tokens)
@@ -108,7 +111,7 @@ class Trainer:
         self.hist = []         # per-step logs
         self.evals = []        # (tokens_total, step, val)
         self.ema = None
-        self.ema_beta = 0.9    # applied every 5 steps (~50-step horizon)
+        self.ema_beta = 0.98   # applied every 5 steps (~250-step horizon)
         self.final_mode = {"mode": "last"}
         self.snapshots = []    # list of dicts: decision index, step, model (cpu), opt (cpu), rec
         self.probe_streams = 0
@@ -129,12 +132,13 @@ class Trainer:
             g["lr"] = lr
         opt.param_groups[0]["weight_decay"] = rec["wd"]
         tl = 0.0
+        fwd = self.cmodel if (model is self.model and self.cmodel is not None) else model
         for a in range(acc):
             kk = (self.step if k is None else k) * 4 + a
             x, y = self.data.batch(stream, kk, self.device)
-            for xm, ym in ((x[:B // 2], y[:B // 2]), (x[B // 2:], y[B // 2:])):  # 2 micro-batches (memory)
+            for xm, ym in ((x[:MICRO], y[:MICRO]), (x[MICRO:], y[MICRO:])):  # 2 micro-batches (memory)
                 with torch.autocast("cuda", dtype=torch.bfloat16):
-                    lg = model(xm)
+                    lg = fwd(xm)
                 loss = F.cross_entropy(lg.float().reshape(-1, lg.size(-1)), ym.reshape(-1)) / (acc * 2)
                 loss.backward()
                 tl += loss.item()
@@ -209,9 +213,9 @@ class Trainer:
     def tool_branch_probe(self, configs, steps):
         """Branch from the current state, train `steps` steps per config on the upcoming main-trajectory
         data, report val loss. Probe tokens count against the run budget."""
-        steps = int(max(5, min(40, steps)))
+        steps = int(max(20, min(300, steps)))  # up to ~10M tokens per config
         res = []
-        for c in configs[:3]:
+        for c in configs[:2]:
             if self.tokens_total + steps * TOK_PER_STEP * int(c.get("batch_mult", self.accum())) > BUDGET * 0.97:
                 res.append(dict(config=c, error="insufficient budget")); continue
             m = copy.deepcopy(self.model); o = make_opt(m, self.rec); o.load_state_dict(self.opt.state_dict())
@@ -244,8 +248,8 @@ class Trainer:
     def report(self, last_di_step):
         h = self.hist
         seg = [x for x in h if x["step"] >= last_di_step] or h[-1:]
-        curve = [dict(step=x["step"], tok_M=round(x["tokens_total"] / 1e6, 2), loss=round(float(np.mean([y["loss"] for y in h[max(0, i - 9):i + 1]])), 4),
-                      lr=float(f"{x['lr']:.3g}")) for i, x in enumerate(h) if i % 20 == 19]
+        curve = [dict(step=x["step"], tok_M=round(x["tokens_total"] / 1e6, 2), loss=round(float(np.mean([y["loss"] for y in h[max(0, i - 49):i + 1]])), 4),
+                      lr=float(f"{x['lr']:.3g}")) for i, x in enumerate(h) if i % 200 == 199]
         uw = {}
         if self.snapshots:
             ref = self.snapshots[-1]["model"]
@@ -263,7 +267,7 @@ class Trainer:
             main_step=self.step, remaining_tokens=BUDGET - self.tokens_total,
             current_recipe=self.rec, current_lr=float(f"{h[-1]['lr']:.4g}") if h else None,
             val_history=[dict(tok_M=round(a / 1e6, 2), step=b, val=round(c, 4)) for a, b, c in self.evals],
-            train_curve_smoothed_every20=curve[-40:],
+            train_curve_smoothed50_every200steps=curve[-46:],
             segment_stats=dict(train_loss_first=round(float(np.mean(losses[:5])), 4), train_loss_last=round(float(np.mean(losses[-5:])), 4),
                                grad_norm_mean=round(float(np.mean(gns)), 3), grad_norm_max=round(float(np.max(gns)), 3),
                                clip_rate=round(float(np.mean([x["clipped"] for x in seg])), 3), loss_spikes=spikes),
@@ -366,7 +370,7 @@ def run(args, controller):
                 f.write(json.dumps(entry) + "\n")
             print(f"[decision {di}] p={tr.p:.3f} val={v:.4f} action={out['action']} ops={ops} tools={entry['tools_used']}", flush=True)
             di += 1; last_dec_step = tr.step
-        elif tr.step % 50 == 0:
+        elif tr.step % 500 == 0:
             print(f"step {tr.step} tok={tr.tokens_total/1e6:.1f}M loss={tr.hist[-1]['loss']:.4f} lr={tr.hist[-1]['lr']:.2e} gn={tr.hist[-1]['gnorm']:.2f} t={time.time()-t0:.0f}s", flush=True)
     sd = tr.final_state()
     m = copy.deepcopy(tr.model); m.load_state_dict(sd)
@@ -396,7 +400,7 @@ def main():
     ap.add_argument("--controller", default="none", choices=["none", "frozen", "rule", "random", "claude"])
     ap.add_argument("--cadence", type=float, default=0.1)
     ap.add_argument("--variant", default="full", help="agent design variant")
-    ap.add_argument("--model", default="claude-opus-5-5")
+    ap.add_argument("--model", default="claude-sonnet-5-5")
     ap.add_argument("--budget_steps", type=int, default=None)
     ap.add_argument("--out_dir", default="results")
     a = ap.parse_args()
@@ -411,7 +415,6 @@ def main():
     if os.path.exists(a.decision_log):
         os.remove(a.decision_log)
     torch.backends.cuda.matmul.allow_tf32 = True; torch.backends.cudnn.allow_tf32 = True
-    lockf = acquire_gpu_slot()
     ctrl = None
     if a.controller != "none":
         from controllers import make_controller
@@ -420,13 +423,7 @@ def main():
         run(a, ctrl)
     except Exception:
         import traceback; traceback.print_exc()
-        claim = os.path.join(ROOT, "results/claims", name)
-        if os.path.isdir(claim) and not os.path.exists(a.summary):
-            os.rmdir(claim)  # release the queue claim so a worker retries this run
-            print("RELEASED CLAIM (will be retried)", flush=True)
         sys.exit(1)
-    lockf.close()
-    chain_next()
 
 
 def chain_next():

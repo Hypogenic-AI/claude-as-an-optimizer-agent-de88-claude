@@ -61,14 +61,19 @@ idea:
       \ a\n  validation split only. Keep a separate held-out test split for final\n\
       \  scoring.\n- Use paired seeds and confidence intervals. Report per-seed results.\n\
       - Report every tool's usage rate. A tool the agent never uses is not an\n  exploration\
-      \ of the design space.\n- Storage limits: the project has a tight file-count\
-      \ (inode) quota.\n  Store tokenized data as a few large binary shards (e.g.\
-      \ uint16 .bin\n  files), not as many small files or an unpacked dataset cache.\
-      \ Delete\n  intermediate caches. Avoid cloning large repositories. Save few,\
-      \ large\n  checkpoints and keep only those needed.\n- The workspace is pushed\
-      \ to GitHub, which rejects files over 100 MB.\n  Keep datasets, shards and checkpoints\
-      \ out of git (git-ignored paths\n  such as datasets/, results/ckpt/, *.bin,\
-      \ *.pt).\n"
+      \ of the design space.\n- Token budget: every scored GPT-2-small run, and every\
+      \ Llama-style run at\n  similar size, trains on at least 300M tokens (the same\
+      \ budget for every\n  arm, about 25-35 minutes on one A100). Runs at a few million\
+      \ tokens (loss\n  around 6) are barely trained and do not count. Scale the number\
+      \ of seeds\n  and tuning points to fit the time limit, not the budget. Run arms\
+      \ and\n  seeds in parallel as Slurm job arrays, one GPU per run.\n- Storage\
+      \ limits: the project has a tight file-count (inode) quota.\n  Store tokenized\
+      \ data as a few large binary shards (e.g. uint16 .bin\n  files), not as many\
+      \ small files or an unpacked dataset cache. Delete\n  intermediate caches. Avoid\
+      \ cloning large repositories. Save few, large\n  checkpoints and keep only those\
+      \ needed.\n- The workspace is pushed to GitHub, which rejects files over 100\
+      \ MB.\n  Keep datasets, shards and checkpoints out of git (git-ignored paths\n\
+      \  such as datasets/, results/ckpt/, *.bin, *.pt).\n"
   methodology:
     approach: Compute-matched comparison of a Claude optimizer agent against tuned
       static pretraining recipes, a frozen-agent ablation and non-LLM controllers,

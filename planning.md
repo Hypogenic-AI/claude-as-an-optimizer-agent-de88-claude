@@ -32,22 +32,27 @@ loss than (a) the same harness frozen on the transferred recipe and (b) the best
 Pruned: between-run code-editing autoresearch (already studied), agent-invented optimizers (infeasible in 1 h),
 data curricula (off-hypothesis), mid-run architecture changes, learned optimizers.
 
-## Design (as executed; scaled to the 1-hour session and a saturated GPU queue)
-- Data: FineWeb-10B GPT-2 tokens (uint16 shards). Train = first 10 train shards (random windows, order fixed by seed),
-  decisions on `splits/agent_val_000000.bin` only; `splits/heldout_test_000000.bin` reserved for the external scorer.
-- Model: GPT-2 small 124M (12L/12H/768, vocab padded 50304, tied embeddings), pure PyTorch SDPA, bf16 autocast.
-- Budget: 400 steps x 16 x 1024 = 6.55M tokens per run, identical for every arm; probes and rolled-back work count.
-- Transferred start (agent, frozen, rule, random): nanoGPT long-run recipe: AdamW peak LR 6e-4, wd 0.1, clip 1,
-  warmup 20, WSD decay only in the last 10%.
-- Static baselines tuned at the full budget on val (seed 0 sweep over LR {1.5e-3, 3e-3, 6e-3}) for AdamW-cosine
-  (min 0.1) and AdamW-WSD (40% linear decay to 0); best LR re-run on seeds 1, 2.
-- Agent: Claude Opus 5.5 via `claude -p --output-format json --model claude-opus-5-5`, every 10% (variant: 5%).
-  Information: val history, smoothed train curve, grad-norm/clip rate, spike count, update/weight ratios,
-  snapshots, own memory of hypotheses + probe results, pilot table (25%-budget runs at different LRs, other seed).
-  Tools: branch_probe (budgeted), ema_eval, avg_eval. Actions: set_lr, start_decay (time/shape/min), set_wd, set_clip,
-  set_batch, set_beta2, rollback, set_final_weights (last/EMA/average), any compound list.
-  The prompt states the recipe is transferred and that inaction is also a decision (lesson from CIFAR-10 study).
-- Not done (time): Muon / Lion static baselines, optimizer-switch action, larger Llama scale.
+## Design (attempt 2, as executed: 300M tokens per run)
+Attempt 1 (6.5M tokens per run, loss about 6.3) was archived in `results/archive_6M/` because the idea now requires ≥300M tokens per run.
+- Data: FineWeb-10B GPT-2 tokens (uint16 shards). Train = random 1024-token windows from train shards 1-10, order fixed by seed.
+  Decisions use `splits/agent_val_000000.bin` only; `splits/heldout_test_000000.bin` is reserved for the external scorer.
+- Model: GPT-2 small 124M (12L/12H/768, vocab padded to 50304, tied embeddings), SDPA, bf16 autocast, torch.compile on the main trajectory.
+- Budget: 9156 steps x 32 seqs x 1024 = 300,023,808 tokens per run for every arm. Probe and rolled-back tokens count against it.
+- Transferred start (agent, frozen, rule, random): the nanoGPT 10B-token recipe (AdamW peak LR 6e-4, wd 0.1, clip 1, decay in the
+  last 10% to 0.1x). It comes from a 33x longer run at a 16x larger batch. Warmup is 200 steps.
+- Static baseline: AdamW-WSD, peak LR 1.5e-3, linear decay over the last 40% to 0, 3 seeds. There was **no time for a full-budget LR sweep**
+  (one 300M run takes about 46 min and the session limit is 60 min). The LR was chosen from attempt 1's sweep plus
+  small-batch AdamW practice, so this arm is a strong but not fully tuned static recipe. Documented as a limitation.
+- Agent: Claude via `claude -p --output-format json --model claude-sonnet-5-5`, chosen over Opus for latency because every second
+  of decision time stalls the GPU. Cadence: every 10% (9 decisions). Variant `claude_c05`: every 5% (19 decisions), 1 seed.
+  The agent sees validation history, a smoothed train curve, grad-norm and clip rate, a spike count, update/weight ratios,
+  snapshots, and memory of its own past hypotheses and tool results.
+  Tools: branch_probe (2 configs x 20-300 steps, so up to about 10M tokens per config, all counted), ema_eval, avg_eval.
+  Actions: set_lr, start_decay (time, shape, floor), set_wd, set_clip, set_batch, set_beta2, rollback, set_final_weights, and compounds of these.
+  The 6.5M-token pilot table from attempt 1 was dropped because it is unrepresentative at 300M.
+- Controls: frozen (3 seeds, paired with claude_agent), rule (1 seed), random (1 seed). 12 one-GPU tasks in one Slurm array.
+- Not done (time): Muon/Lion statics, a full-budget static sweep, Llama transfer at 300M, notools/stateless variants at 300M
+  (those exist only at 6.5M in the archive).
 
 ## Statistics
 Paired per-seed differences (seed = same init + data order) on validation loss; mean, 95% t-CI over 3 seeds,
@@ -59,4 +64,5 @@ Non-trivial action rate and non-zero tool usage.
 
 ## Ambiguities in scoring/interface.md
 - "primary": exactly one agent arm per arch is primary (`claude_agent`).
-- The best static arm is reported as `adamw_cosine` / `adamw_wsd` with the selected LR in `notes`.
+- The static arm is `adamw_wsd_lr1.5e-3` (arm_type static). It is the only static arm, so it is the 'best static' by construction.
+- `tokens_processed_total` counts every training token, including branch probes and rolled-back work.

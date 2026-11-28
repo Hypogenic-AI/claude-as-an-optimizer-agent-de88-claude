@@ -67,15 +67,16 @@ ACTIONS_DOC = """ACTIONS (return a list of ops; an empty list means "continue th
   {"op":"set_batch","batch_mult":1|2|4}    # gradient accumulation multiplier (tokens/step x mult; fewer optimizer steps)
   {"op":"set_beta2","beta2":<float>}
   {"op":"rollback","to_decision":<int>}    # restore weights+optimizer from snapshot taken at that decision (only rollback_ok ones); tokens already spent stay spent
-  {"op":"set_final_weights","mode":"last"|"ema"|"avg_last_k","k":<int>}  # which weights are scored at the end of budget (EMA ~50-step horizon; avg_last_k averages current weights with the last k decision snapshots)"""
+  {"op":"set_final_weights","mode":"last"|"ema"|"avg_last_k","k":<int>}  # which weights are scored at the end of budget (EMA ~250-step horizon; avg_last_k averages current weights with the last k decision snapshots)"""
 
 TOOLS_DOC = """EVIDENCE TOOLS (optional, used BEFORE you commit to an action; you then get the results and decide):
-  {"tool":"branch_probe","steps":<5..40>,"configs":[<config>, ...up to 3]}
+  {"tool":"branch_probe","steps":<20..300>,"configs":[<config>, ...up to 2]}
       Branches from the current weights/optimizer, trains each config for `steps` steps on the SAME upcoming data, and reports
       validation loss. A config is a dict with any of: peak_lr, lr_mult, at_fraction/"now"+shape+min_lr_ratio, wd, clip, batch_mult, beta2
-      ({} = control: the current recipe). COST: every probe step consumes 16,384 tokens of the shared budget
-      (e.g. 2 configs x 20 steps = 0.66M tokens = 10% of budget), which shortens the remaining main run.
-      Note: short probes favour LR decreases (immediate loss drop), which is often NOT the best full-horizon choice.
+      ({} = control: the current recipe). COST: every probe step consumes 32,768 tokens of the shared budget
+      (e.g. 2 configs x 150 steps = 9.8M tokens = 3.3% of budget), which shortens the remaining main run.
+      Note: short probes favour LR decreases (immediate loss drop); compare against the {} control and think about the
+      full remaining horizon (an LR cut now gives a quick gain that a later decay would give anyway).
   {"tool":"ema_eval"}            # free: val loss of the EMA weights
   {"tool":"avg_eval","k":<int>}  # free: val loss of the average of current weights and the last k snapshots"""
 
@@ -88,7 +89,7 @@ class Claude:
         self.variant = args.variant
         self.tools_on = self.variant not in ("notools",)
         self.memory_on = self.variant not in ("stateless",)
-        self.pilot_on = self.variant not in ("stateless", "nopilot")
+        self.pilot_on = False  # 6.5M-token pilot table from attempt 1 is not representative at 300M; disabled
         self.memory = []
         self.calls_log = os.path.join(ROOT, "results/agent_raw", f"{args.arm}_{args.arch}_s{args.seed}.jsonl")
         os.makedirs(os.path.dirname(self.calls_log), exist_ok=True)
@@ -128,12 +129,12 @@ class Claude:
             "budget (every token processed counts, including probes and work discarded by rollbacks). You will be called at "
             f"{n_dec} decision points (every {int(self.cadence*100)}% of the budget).",
             "SETUP: model " + ("GPT-2 small (124M, LayerNorm/GELU)" if "gpt2" in rep.get("arch", "gpt2") else "Llama-style 124M (RoPE/RMSNorm/SwiGLU/QK-norm)") +
-            ", FineWeb, context 1024, 16 seqs x 1024 tokens per step, AdamW(beta1=0.9), bf16. Budget = 400 steps worth of tokens (6.55M). "
-            "Warmup is 20 steps. The schedule is warmup -> constant peak LR -> decay (from decay_start, as a fraction of total budget) to "
+            ", FineWeb, context 1024, 32 seqs x 1024 tokens per step, AdamW(beta1=0.9), bf16. Budget = 9156 steps worth of tokens (300M). "
+            "Warmup is 200 steps. The schedule is warmup -> constant peak LR -> decay (from decay_start, as a fraction of total budget) to "
             "min_lr_ratio*peak at the end of the budget.",
             "IMPORTANT CONTEXT: the starting recipe was TRANSFERRED from a much longer run at a different budget (the standard nanoGPT GPT-2 "
-            "124M recipe for ~10B tokens: peak LR 6e-4, wd 0.1, decay only in the last 10%). It was not tuned for this 6.5M-token budget and is "
-            "likely miscalibrated. Leaving it unchanged is itself a decision with consequences; so is changing it. Choose whatever you "
+            "124M recipe for ~10B tokens at 0.5M tokens/step: peak LR 6e-4, wd 0.1, decay only in the last 10%). It was not tuned for this 300M-token, "
+            "32K-tokens/step budget and may be miscalibrated (LR, decay timing/length, weight decay, final-weight choice). Leaving it unchanged is itself a decision with consequences; so is changing it. Choose whatever you "
             "expect to give the lowest final loss. You may change things at any decision point, and you can revisit later.",
             ACTIONS_DOC,
         ]

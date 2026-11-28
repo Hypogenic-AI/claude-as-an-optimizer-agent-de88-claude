@@ -54,6 +54,12 @@ CIFAR-10. Lessons from it that this run must build in:
 - Use paired seeds and confidence intervals. Report per-seed results.
 - Report every tool's usage rate. A tool the agent never uses is not an
   exploration of the design space.
+- Token budget: every scored GPT-2-small run, and every Llama-style run at
+  similar size, trains on at least 300M tokens (the same budget for every
+  arm, about 25-35 minutes on one A100). Runs at a few million tokens (loss
+  around 6) are barely trained and do not count. Scale the number of seeds
+  and tuning points to fit the time limit, not the budget. Run arms and
+  seeds in parallel as Slurm job arrays, one GPU per run.
 - Storage limits: the project has a tight file-count (inode) quota.
   Store tokenized data as a few large binary shards (e.g. uint16 .bin
   files), not as many small files or an unpacked dataset cache. Delete
@@ -432,6 +438,12 @@ CIFAR-10. Lessons from it that this run must build in:
 - Use paired seeds and confidence intervals. Report per-seed results.
 - Report every tool's usage rate. A tool the agent never uses is not an
   exploration of the design space.
+- Token budget: every scored GPT-2-small run, and every Llama-style run at
+  similar size, trains on at least 300M tokens (the same budget for every
+  arm, about 25-35 minutes on one A100). Runs at a few million tokens (loss
+  around 6) are barely trained and do not count. Scale the number of seeds
+  and tuning points to fit the time limit, not the budget. Run arms and
+  seeds in parallel as Slurm job arrays, one GPU per run.
 - Storage limits: the project has a tight file-count (inode) quota.
   Store tokenized data as a few large binary shards (e.g. uint16 .bin
   files), not as many small files or an unpacked dataset cache. Delete

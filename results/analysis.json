@@ -1,0 +1,290 @@
+{
+ "arms": {
+  "adamw_wsd_lr1.5e-3": {
+   "n": 3,
+   "mean": 3.883976666666667,
+   "per_seed": {
+    "0": 3.87933,
+    "1": 3.88317,
+    "2": 3.88943
+   }
+  },
+  "claude_agent": {
+   "n": 3,
+   "mean": 3.88785,
+   "per_seed": {
+    "0": 3.88198,
+    "1": 3.893,
+    "2": 3.88857
+   }
+  },
+  "claude_c05": {
+   "n": 1,
+   "mean": 3.88288,
+   "per_seed": {
+    "0": 3.88288
+   }
+  },
+  "frozen": {
+   "n": 3,
+   "mean": 3.90677,
+   "per_seed": {
+    "0": 3.90839,
+    "1": 3.9029,
+    "2": 3.90902
+   }
+  },
+  "random": {
+   "n": 1,
+   "mean": 3.89859,
+   "per_seed": {
+    "0": 3.89859
+   }
+  },
+  "rule": {
+   "n": 1,
+   "mean": 3.88494,
+   "per_seed": {
+    "0": 3.88494
+   }
+  }
+ },
+ "paired": {
+  "adamw_wsd_lr1.5e-3": {
+   "seeds": [
+    0,
+    1,
+    2
+   ],
+   "gain_mean": -0.0038733333333333952,
+   "ci95": [
+    -0.017409361505934633,
+    0.009662694839267844
+   ],
+   "p_ttest": 0.34338020413976833,
+   "per_seed": [
+    -0.002650000000000041,
+    -0.009830000000000005,
+    0.0008599999999998609
+   ]
+  },
+  "frozen": {
+   "seeds": [
+    0,
+    1,
+    2
+   ],
+   "gain_mean": 0.0189199999999999,
+   "ci95": [
+    -0.0018490403631662954,
+    0.03968904036316609
+   ],
+   "p_ttest": 0.05935451318212164,
+   "per_seed": [
+    0.026409999999999823,
+    0.00990000000000002,
+    0.020449999999999857
+   ]
+  }
+ },
+ "decisions": {
+  "claude_agent_s0": {
+   "n": 9,
+   "nondefault": 1,
+   "actions": [
+    "continue",
+    "start_decay",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue"
+   ],
+   "tool_counts": {},
+   "decisions_with_any_tool": 0,
+   "agent_tokens": 242613,
+   "agent_wall_s": 55.5,
+   "budget_ratio": 1.0
+  },
+  "claude_agent_s1": {
+   "n": 9,
+   "nondefault": 2,
+   "actions": [
+    "continue",
+    "continue",
+    "start_decay",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "set_final_weights"
+   ],
+   "tool_counts": {
+    "ema_eval": 1,
+    "avg_eval": 1
+   },
+   "decisions_with_any_tool": 1,
+   "agent_tokens": 267540,
+   "agent_wall_s": 67.3,
+   "budget_ratio": 1.0
+  },
+  "claude_agent_s2": {
+   "n": 9,
+   "nondefault": 2,
+   "actions": [
+    "continue",
+    "continue",
+    "start_decay",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "compound"
+   ],
+   "tool_counts": {},
+   "decisions_with_any_tool": 0,
+   "agent_tokens": 237166,
+   "agent_wall_s": 55.1,
+   "budget_ratio": 1.0
+  },
+  "claude_c05_s0": {
+   "n": 19,
+   "nondefault": 2,
+   "actions": [
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "start_decay",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "set_final_weights",
+    "continue"
+   ],
+   "tool_counts": {
+    "ema_eval": 2,
+    "avg_eval": 1
+   },
+   "decisions_with_any_tool": 2,
+   "agent_tokens": 588238,
+   "agent_wall_s": 142.1,
+   "budget_ratio": 1.0
+  },
+  "frozen_s0": {
+   "n": 9,
+   "nondefault": 0,
+   "actions": [
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue"
+   ],
+   "tool_counts": {},
+   "decisions_with_any_tool": 0,
+   "agent_tokens": 0,
+   "agent_wall_s": 0.0,
+   "budget_ratio": 1.0
+  },
+  "frozen_s1": {
+   "n": 9,
+   "nondefault": 0,
+   "actions": [
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue"
+   ],
+   "tool_counts": {},
+   "decisions_with_any_tool": 0,
+   "agent_tokens": 0,
+   "agent_wall_s": 0.0,
+   "budget_ratio": 1.0
+  },
+  "frozen_s2": {
+   "n": 9,
+   "nondefault": 0,
+   "actions": [
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue"
+   ],
+   "tool_counts": {},
+   "decisions_with_any_tool": 0,
+   "agent_tokens": 0,
+   "agent_wall_s": 0.0,
+   "budget_ratio": 1.0
+  },
+  "random_s0": {
+   "n": 9,
+   "nondefault": 6,
+   "actions": [
+    "set_wd",
+    "continue",
+    "set_lr",
+    "set_lr",
+    "start_decay",
+    "set_lr",
+    "start_decay",
+    "continue",
+    "continue"
+   ],
+   "tool_counts": {},
+   "decisions_with_any_tool": 0,
+   "agent_tokens": 0,
+   "agent_wall_s": 0.0,
+   "budget_ratio": 1.0
+  },
+  "rule_s0": {
+   "n": 9,
+   "nondefault": 2,
+   "actions": [
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "start_decay",
+    "continue",
+    "continue",
+    "set_final_weights"
+   ],
+   "tool_counts": {
+    "ema_eval": 1
+   },
+   "decisions_with_any_tool": 1,
+   "agent_tokens": 0,
+   "agent_wall_s": 1.0,
+   "budget_ratio": 1.0
+  }
+ }
+}

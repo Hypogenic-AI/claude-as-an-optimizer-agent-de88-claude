@@ -356,3 +356,4 @@ core.[0-9]*
 results/ckpt/
 results/claims/
 results/locks/
+.pyhdr/

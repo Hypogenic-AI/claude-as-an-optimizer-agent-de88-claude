@@ -149,6 +149,11 @@ reads the manifest fields and the decision logs listed above.
   primary agent's Claude-CLI decisions that are not `"continue"`).
 - **compute_budget_ratio** (direction: min, largest `tokens_processed_total`
   among the compared runs divided by the shared token budget).
+- **min_token_budget** (direction: max, smallest training-token budget among
+  the compared GPT-2-small runs; a static or frozen run that processed fewer
+  tokens than its declared budget counts at the number actually processed).
+- Compared GPT-2-small runs must be GPT-2-small-sized models (124M-class)
+  with matching parameter counts.
 
 Test inputs, the baseline, and numeric targets are private. Do not read
 `scoring/eval.py`, `scoring/targets.json`, or anything under `data/.test/`.

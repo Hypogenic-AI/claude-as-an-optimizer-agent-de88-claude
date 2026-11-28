@@ -11,7 +11,7 @@ resource_finder (succeeded), rule_maker (succeeded), experiment_runner (succeede
 
 - Phase: `scorer`
 - Status: `completed`
-- Started: `2026-11-28T05:14:41.608596Z`
+- Started: `2026-11-28T14:22:32.030964Z`
 
 ## Workspace check
 
@@ -40,19 +40,18 @@ Unresolved: no ANTHROPIC_API_KEY set. `claude` CLI exists (~/.local/bin/claude) 
 
 ### rule_maker
 <!-- NEURICO_AGENT_NOTES_START:rule_maker -->
-**Phase: rule_maker — COMPLETE (2026-11-28).** Wrote scoring/{interface.md,eval.py,targets.json,rule_maker_log.md}. Runner must produce `src/lm_eval_api.py` (load_model/compute_logits, CPU-capable), `results/final_runs.json` manifest, final checkpoints in results/ckpt/, decision logs in results/decisions/ (see scoring/interface.md). Added torch (2.15.0+cu132) to the project via uv. Preflight passed; temp artifacts removed.
+**Phase: rule_maker — COMPLETE (2026-11-28).** Wrote scoring/{interface.md,eval.py,targets.json,rule_maker_log.md}. Runner must produce `src/lm_eval_api.py` (load_model/compute_logits, CPU-capable), `results/final_runs.json` manifest, final checkpoints in results/ckpt/, decision logs in results/decisions/ (see scoring/interface.md). Added torch (2.15.0+cu132) to the project via uv. Preflight passed; temp artifacts removed. **Revision 2 (attempt 2):** added property `min_token_budget` (≥300M tokens per compared GPT-2-small run, from the idea's new token-budget rule) and a 124M-class param-size guard; eval_version 2. Preflight on the existing 6.5M-token artifact: exit 0, no errors, min_token_budget correctly fails.
 <!-- NEURICO_AGENT_NOTES_END:rule_maker -->
 
 ### experiment_runner
 <!-- NEURICO_AGENT_NOTES_START:experiment_runner -->
-**Phase: experiment_runner — COMPLETE (2026-11-28 05:15Z).**
-Done: harness (src/harness.py, model.py, controllers.py, lm_eval_api.py), Slurm work-queue (src/worker.py, results/queue*.json), 45 runs on A100 (j004-ds).
-Scale: 400 steps x 16x1024 = 6.55M tokens/run, all arms; probes/rollbacks counted (none used). 36 final runs in results/final_runs.json
-(gpt2_small: claude_agent[primary], claude_c05, claude_notools, claude_stateless, frozen, rule, random, adamw_wsd(6e-4), adamw_cosine(6e-4), 3 seeds each;
-llama_small: claude_agent[primary], frozen, adamw_wsd(3e-3, under-tuned) x3). Checkpoints in results/ckpt (git-ignored, keep for scoring).
-Findings (val): agent does not beat frozen (-0.017, CI[-0.056,0.022]) or best static (-0.014); 15% non-continue actions (earlier WSD decay), zero probes;
-stateless variant raised LR (info axis changes behaviour); transferred LR 6e-4 was near-optimal (headroom absent). Details: REPORT.md, results/summary.json.
-API check job 2343098 passed (CPU load, causal). Unresolved: Muon/Lion not run; probe tool unused; Llama static sweep incomplete.
+**Phase: experiment_runner, attempt 2. COMPLETE (2026-11-28), over the 60-min limit by about 20 min because of the 300M runs.**
+- Ran 12 GPT-2-small runs at 300,023,808 tokens each (Slurm array 2343418, all COMPLETED; array 2343406 failed because torch.compile needed Python.h).
+  - claude_agent (primary, claude-sonnet-5-5, 10% cadence) ×3; frozen ×3; adamw_wsd_lr1.5e-3 static ×3; rule, random and claude_c05 ×1 each.
+- Artifacts: results/final_runs.json, results/ckpt/ (12 .pt), results/decisions/, results/analysis.json, figures/curves_seed0.png, REPORT.md, README.md.
+- Agent behaviour: on every seed it moved the decay start to 50-55% early in the run; it picked EMA/compound final weights on 2 of 3 seeds.
+  It never used branch_probe; ema_eval and avg_eval ran once, on seed 1 only.
+- Gaps: the static arm was not swept at 300M; no Llama run at 300M; the notools/stateless variants exist only at 6.5M (results/archive_6M/, 22 GB of old checkpoints that can be deleted after review).
 <!-- NEURICO_AGENT_NOTES_END:experiment_runner -->
 
 ### scorer
