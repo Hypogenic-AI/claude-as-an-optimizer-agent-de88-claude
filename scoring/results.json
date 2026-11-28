@@ -1,18 +1,18 @@
 {
   "properties": {
     "gain_over_best_static": {
-      "value": 0.013506146768728891,
+      "value": 0.015918138126532238,
       "direction": "max",
       "target": 0.003,
       "satisfied": true,
-      "gap": 0.01050614676872889
+      "gap": 0.012918138126532239
     },
     "gain_over_frozen": {
-      "value": 0.03560365488131841,
+      "value": 0.03801564623912176,
       "direction": "max",
       "target": 0.01,
       "satisfied": true,
-      "gap": 0.02560365488131841
+      "gap": 0.028015646239121755
     },
     "agent_nondefault_action_fraction": {
       "value": 0.2727272727272727,
@@ -87,42 +87,42 @@
         "arm_type": "agent",
         "seed": 0,
         "checkpoint": "results/ckpt/claude_agent_gpt2_small_s0.pt",
-        "reported_val_loss": 3.86784,
-        "test_loss": 3.8265853375196457,
+        "reported_val_loss": 3.8684,
+        "test_loss": 3.8277301490306854,
         "n_params": 124475904,
         "causal": true,
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 11.0
+        "eval_seconds": 8.9
       },
       {
         "arm": "claude_agent",
         "arm_type": "agent",
         "seed": 1,
         "checkpoint": "results/ckpt/claude_agent_gpt2_small_s1.pt",
-        "reported_val_loss": 3.87465,
-        "test_loss": 3.8337416127324104,
+        "reported_val_loss": 3.87076,
+        "test_loss": 3.830726847052574,
         "n_params": 124475904,
         "causal": true,
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 7.0
+        "eval_seconds": 7.1
       },
       {
         "arm": "claude_agent",
         "arm_type": "agent",
         "seed": 2,
         "checkpoint": "results/ckpt/claude_agent_gpt2_small_s2.pt",
-        "reported_val_loss": 3.87471,
-        "test_loss": 3.8335697799921036,
+        "reported_val_loss": 3.87081,
+        "test_loss": 3.82820376008749,
         "n_params": 124475904,
         "causal": true,
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 7.0
+        "eval_seconds": 7.1
       },
       {
         "arm": "frozen",
@@ -136,7 +136,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 7.2
+        "eval_seconds": 6.9
       },
       {
         "arm": "frozen",
@@ -150,7 +150,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 7.1
+        "eval_seconds": 7.0
       },
       {
         "arm": "frozen",
@@ -164,7 +164,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 7.0
+        "eval_seconds": 6.6
       },
       {
         "arm": "adamw_wsd_lr1.5e-3",
@@ -178,7 +178,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 7.2
+        "eval_seconds": 6.8
       },
       {
         "arm": "adamw_wsd_lr1.5e-3",
@@ -192,7 +192,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 7.2
+        "eval_seconds": 6.5
       },
       {
         "arm": "adamw_wsd_lr1.5e-3",
@@ -206,7 +206,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 7.1
+        "eval_seconds": 7.0
       }
     ],
     "other_runs_reported": [
@@ -245,16 +245,16 @@
       "gain_over_best_static": {
         "stats": {
           "n": 3,
-          "mean": 0.013506146768728891,
-          "sd": 0.002236907497272134,
+          "mean": 0.015918138126532238,
+          "sd": 0.003473541531196877,
           "ci95": [
-            0.007948912004771642,
-            0.019063381532686142
+            0.007288686182383198,
+            0.024547590070681278
           ],
           "per_seed": [
-            0.015019014477729797,
-            0.010936655104160309,
-            0.01456277072429657
+            0.013874202966690063,
+            0.013951420783996582,
+            0.019928790628910065
           ],
           "seeds": [
             0,
@@ -271,16 +271,16 @@
       "gain_over_frozen": {
         "stats": {
           "n": 3,
-          "mean": 0.03560365488131841,
-          "sd": 0.006841183955173311,
+          "mean": 0.03801564623912176,
+          "sd": 0.004916287010924615,
           "ci95": [
-            0.01860784019131537,
-            0.05259946957132146
+            0.02580192657479986,
+            0.05022936590344365
           ],
           "per_seed": [
-            0.042970992624759674,
-            0.02945147454738617,
-            0.03438849747180939
+            0.04182618111371994,
+            0.03246624022722244,
+            0.03975451737642288
           ],
           "seeds": [
             0,
@@ -304,8 +304,8 @@
           "ema_eval": 0.09090909090909091,
           "avg_eval": 0.09090909090909091
         },
-        "agent_tokens_total": 918946.0,
-        "agent_wall_clock_s_total": 203.99999999999997,
+        "agent_tokens_total": 932890.0,
+        "agent_wall_clock_s_total": 211.10000000000002,
         "errors": []
       },
       "compute_budget_ratio": {

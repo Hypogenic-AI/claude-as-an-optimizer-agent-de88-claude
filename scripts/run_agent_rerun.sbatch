@@ -1,5 +1,6 @@
 #!/bin/bash
 # Rerun of the 3 primary claude_agent seeds: 3% early decision + LR prior block + 97% finalization (--final_review); branch_probe disabled below 8% progress (--probe_min_frac 0.08, see scripts/runs_agent_rerun.txt).
+# Iteration 6: adds --uw_fix (update/weight ratios measured vs the previous decision instead of the just-taken snapshot, which was always 0).
 # Time limit raised to 70 min: A100 agent runs took ~42 min before; the extra decision/probes add a few minutes.
 #SBATCH --partition=general
 #SBATCH --gres=gpu:1

@@ -6,7 +6,17 @@
 > design and protocol, and reports behaviour from the decision logs. The only loss numbers here are **validation-split**
 > statistics the harness logged (`results/analysis.json`); held-out test results come only from the scorer and are authoritative.
 
-> **Iteration 5 (this version).** The three primary `claude_agent` seeds were rerun once more (Slurm array 2343620) with
+> **Iteration 6 (this version).** The three primary `claude_agent` seeds were rerun once more (Slurm array 2343684) with
+> one agent-only fix on top of iteration 5. The `update_to_weight_ratio_since_last_decision` field in the agent's state
+> report had been **always 0.0** in every earlier iteration. The harness took the decision snapshot before building the
+> report, then compared the current weights with that same snapshot. The new flag `--uw_fix` (default off, which keeps the
+> old behaviour) measures the change against the weights at the previous decision (step 0 at the first decision). It
+> reports the segment's step count, mean LR and per-step normalisations, and adds one neutral field note to the prompt.
+> Everything else is identical to iteration 5. The iteration-5 agent artifacts are in `results/archive_iter5_agent/`, and the
+> non-agent checkpoints have identical md5 sums before and after the run. The pre-declared acceptance rule (keep only if the
+> validation mean vs static is ≥ +0.0116) was met: +0.0140. See Sections 5.00 and 8.
+>
+> **Iteration 5.** The three primary `claude_agent` seeds were rerun once more (Slurm array 2343620) with
 > one agent-only change on top of iteration 3. `branch_probe` is unavailable at decisions below 8% progress
 > (`--probe_min_frac 0.08`), so it is disabled only at the 3% decision. At that decision the probe is removed from the
 > prompt's tool list, and one neutral "PROBE AVAILABILITY" sentence explains why. Everything else is identical to
@@ -147,7 +157,65 @@ agent tokens and wall time), and `figures/curves_seed0.png` (training-loss and a
 
 Agent behaviour (qualitative, from `results/decisions/`): see Section 5.1.
 
-### 5.0 Iteration 5 (current primary `claude_agent`, 3 seeds × 11 decisions, job 2343620)
+### 5.00 Iteration 6 (current primary `claude_agent`, 3 seeds × 11 decisions, job 2343684)
+**Bug.** In the decision loop, `tr.snapshot(di)` runs before `tr.report(...)`. `report()` computed the update/weight
+ratios against `self.snapshots[-1]`, which is the snapshot just taken, so every reported ratio was 0.0. Seed 2 of
+iteration 5 noticed this ("look like rounding or a logging artefact"). The one in-run signal that bears directly on the
+effective step size had therefore carried no information in any iteration.
+
+**Fix (`--uw_fix`, agent only, default off).**
+- The harness stores the 5 reported tensors (`wte`, `blocks.0.attn.qkv`, `blocks.5.mlp.fc`, `blocks.11.attn.proj`,
+  `lm_head`) at step 0 and again after each decision's ops are applied. A rollback would therefore be reflected; with no
+  rollback this equals the previous decision's snapshot.
+- The report gives `reference`, `segment_main_steps` and `segment_mean_lr`. For each tensor it gives `total_rel_change` =
+  ‖W_now − W_prev‖/‖W_now‖, plus `total_over_sqrt_steps` and `total_over_steps`, at 3 significant figures.
+- The prompt gets one neutral FIELD NOTE. It describes the field and says it can be compared across tensors and decisions as
+  a gauge of effective step size. It also says per-step ratios around 1e-3 are commonly cited for AdamW pretraining, as a
+  heuristic and not a target.
+- The `--lr_prior` block, `--probe_min_frac 0.08`, `--extra_decision_fracs 0.03,0.97`, `--final_review`, the action
+  space, the model (`claude-sonnet-5-5`) and the budget are unchanged.
+
+**What ran.** All 3 tasks COMPLETED: s0 on an A100-80GB PCIe (40.6 min), s1 and s2 on an H200 (18.9 min). Every run
+processed exactly 300,023,808 tokens in 9156 main steps, and there were no CLI errors.
+
+| seed | non-default decisions (progress → action) |
+|---|---|
+| 0 | 3% `set_lr` 1.2e-3; 40% `start_decay` at 60% (linear, floor 0.02); 97% `set_final_weights` ema |
+| 1 | 3% `set_lr` 1.2e-3; 40% `start_decay` at 65% (linear, floor 0.02); 97% `set_final_weights` ema |
+| 2 | 3% `set_lr` 1.2e-3; 40% `start_decay` at 60% (linear, floor 0.02); 97% `set_final_weights` ema |
+
+- **What the agent saw.** The exact report values were not written to the decision logs of this run. A flag-gated
+  `uw_report` field has now been added for future runs. The figures below come from the agent's own rationales. At 10%, all
+  three seeds cite "per-step update/weight ratios about 1e-3". At 20%, s1 and s2 cite about 6e-4 to 9e-4. At 30–50%,
+  s1 and s2 cite about 4e-4 to 7e-4. s0 calls them "moderate" and "steady" at 40% and 50%.
+- **LR decisions.** The agent read the signal as "nothing suggests the LR is too high or the step size is badly wrong".
+  It did **not** revisit the peak LR at 10%, 20% or later, and all of those decisions were "continue".
+  - At 3%, every seed chose 1.2e-3 instead of iteration 5's 1.1e-3. At that decision the field measured the change since
+    step 0, so it was non-zero. However, no decision-0 rationale mentions it, so this 0.1e-3 shift cannot be attributed to
+    the fix. It may simply be sampling variation of the LLM.
+- **Decay and finalization.** As in iteration 5, the decay moved to 60–65% at the 40% decision and EMA was chosen at 97%.
+  EMA beat the current weights by 0.011–0.012 on the decision validation split. On the final validation set, EMA minus the
+  last weights was −0.0008 to −0.0011. No probes, rollbacks, or wd/clip/batch/beta2 changes. **Non-default decisions: 9/33
+  (0.27)**, unchanged.
+
+Validation-split paired comparison (`results/analysis.json`; n = 3; other − agent, > 0 means the agent is lower; not the held-out test):
+
+| comparison | s0, s1, s2 | mean | 95% t-CI | p |
+|---|---|---|---|---|
+| vs frozen | +0.0400, +0.0321, +0.0382 | +0.0368 | [+0.027, +0.047] | 0.004 |
+| vs static `adamw_wsd_lr1.5e-3` | +0.0109, +0.0124, +0.0186 | +0.0140 | [+0.004, +0.024] | 0.027 |
+
+- **Compared with iteration 5** (vs static +0.0115/+0.0085/+0.0147, mean +0.0116): s0 moved by −0.0006, and s1 and s2 by
+  +0.0039 each. Per seed, the agent's validation loss went from 3.8678/3.8747/3.8747 to 3.8684/3.8708/3.8708.
+- **Acceptance.** The rule was pre-declared: keep only if the mean is ≥ +0.0116. It is met, so the iteration-6 artifacts
+  are the primary state.
+- **Caveat on the cause.** The change in the agent's behaviour is a single step from 1.1e-3 to 1.2e-3 at 3%. The difference
+  between iterations (+0.0024 on average) is within the seed-to-seed spread. So the gain should not be credited to the
+  ratio signal itself. What the fix shows is that the agent's caution about the LR after 3% does not come from missing
+  evidence: once it sees real ratios, it judges the step size adequate and keeps it.
+- The held-out test scores from the external scorer are authoritative.
+
+### 5.0 Iteration 5 (archived in `results/archive_iter5_agent/`, 3 seeds × 11 decisions, job 2343620)
 **Diagnosis.** In iteration 3, the spread across seeds came from the peak-LR choice at the 3% decision.
 - Seeds 0 and 2 raised the LR without probing.
 - Seed 1 ran a 120-step probe ({} vs 1.2e-3). The control won on validation, so the seed kept 6e-4 and fell behind static.
@@ -324,6 +392,14 @@ the held-out test is for the scorer to decide.
 - **Session time.** The 300M-token runs (about 46 min each) pushed the session past its 60-min limit.
 
 ## 8. Conclusions and next steps
+**Iteration 6.** The update/weight-ratio field of the state report was always zero, and is now fixed (`--uw_fix`). The
+agent did use the real signal. It cited per-step ratios of about 1e-3 at 10%, falling to 4e-4–7e-4 by 30–50%, and read
+them as "no sign the LR is too high or wrong". It still did not revisit the LR after 3%. The 3% choice moved from 1.1e-3
+to 1.2e-3 on every seed, but that cannot be attributed to the fix. On validation, the agent is ahead of static on 3/3
+seeds (mean +0.0140, up from +0.0116, which is within noise) and ahead of frozen on 3/3 (+0.0368). Next: the ratios
+describe the step size as adequate rather than too small, so the remaining headroom more likely lies in the decay
+length and the floor than in a larger LR. Future runs also log the exact ratios shown (`uw_report`).
+
 **Iteration 5.** Removing the probe from the 3% decision, with an honest one-sentence reason, made the early peak-LR choice
 consistent: all three seeds set 1.1e-3 from the prior block, kept their full 9156 main steps, moved the decay to 60–65%,
 and finished with EMA weights. On validation the agent is now ahead of the static WSD arm on 3/3 seeds (mean +0.0116,

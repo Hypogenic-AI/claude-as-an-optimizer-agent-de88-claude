@@ -116,6 +116,8 @@ class Trainer:
         self.snapshots = []    # list of dicts: decision index, step, model (cpu), opt (cpu), rec
         self.probe_streams = 0
         self.probe_min_frac = 0.0  # --probe_min_frac: branch_probe unavailable at decisions with progress below this (0 = always)
+        self.uw_fix = False    # --uw_fix: measure update/weight ratios against the PREVIOUS decision (see set_uw_ref / report)
+        self.uw_ref = None     # dict(step, hist_len, w={name: cpu tensor}) = main-trajectory weights at the previous decision (after its ops)
 
     def probe_available(self):
         return not (self.probe_min_frac > 0 and self.p < self.probe_min_frac)
@@ -288,6 +290,37 @@ class Trainer:
         self.ema = None
         return True
 
+    UW_NAMES = ["wte.weight", "blocks.0.attn.qkv.weight", "blocks.5.mlp.{}.weight", "blocks.11.attn.proj.weight", "lm_head.weight"]
+
+    def _uw_names(self):
+        return [n.format("up" if self.model.llama else "fc") for n in self.UW_NAMES]
+
+    def set_uw_ref(self):
+        """--uw_fix only: store the 5 reported tensors of the CURRENT main-trajectory weights (called at step 0 and after each
+        decision's ops are applied, so a rollback is reflected) as the reference for the next decision's ratios."""
+        cur = self.model.state_dict()
+        self.uw_ref = dict(step=self.step, hist_len=len(self.hist),
+                           w={n: cur[n].detach().to("cpu", torch.float32, copy=True) for n in self._uw_names() if n in cur})
+
+    def _uw_fixed(self):
+        r = self.uw_ref
+        if r is None:
+            return {}
+        cur = self.model.state_dict()
+        steps = len(self.hist) - r["hist_len"]  # main-trajectory optimizer steps applied since the reference (probes are not logged)
+        seg = self.hist[r["hist_len"]:]
+        g = lambda x: float(f"{x:.3g}")
+        out = dict(reference=("initial weights (step 0)" if r["step"] == 0 and r["hist_len"] == 0 else "previous decision"),
+                   segment_main_steps=steps,
+                   segment_mean_lr=g(float(np.mean([x["lr"] for x in seg]))) if seg else None, per_tensor={})
+        for n, w0 in r["w"].items():
+            w = cur[n].float(); d = w - w0.to(w.device)
+            tot = (d.norm() / (w.norm() + 1e-12)).item()
+            out["per_tensor"][n] = dict(total_rel_change=g(tot),
+                                        total_over_sqrt_steps=g(tot / np.sqrt(max(steps, 1))),
+                                        total_over_steps=g(tot / max(steps, 1)))
+        return out
+
     # ---------- state report for controllers ----------
     def report(self, last_di_step):
         h = self.hist
@@ -295,7 +328,9 @@ class Trainer:
         curve = [dict(step=x["step"], tok_M=round(x["tokens_total"] / 1e6, 2), loss=round(float(np.mean([y["loss"] for y in h[max(0, i - 49):i + 1]])), 4),
                       lr=float(f"{x['lr']:.3g}")) for i, x in enumerate(h) if i % 200 == 199]
         uw = {}
-        if self.snapshots:
+        if self.uw_fix:
+            uw = self._uw_fixed()
+        elif self.snapshots:  # legacy (default): compares against the snapshot just taken, so always 0.0 (kept for reproducibility)
             ref = self.snapshots[-1]["model"]
             cur = self.model.state_dict()
             for name in ["wte.weight", "blocks.0.attn.qkv.weight", "blocks.5.mlp." + ("up" if self.model.llama else "fc") + ".weight",
@@ -388,6 +423,9 @@ def run(args, controller):
     rec = json.loads(args.recipe)
     tr = Trainer(args.arch, args.seed, rec)
     tr.probe_min_frac = float(getattr(args, "probe_min_frac", 0.0) or 0.0)
+    tr.uw_fix = bool(getattr(args, "uw_fix", False)) and controller is not None
+    if tr.uw_fix:
+        tr.set_uw_ref()
     t0 = time.time()
     n_dec = int(round(1 / args.cadence)) - 1 if controller is not None else 0
     dec_points = [(i + 1) * args.cadence for i in range(n_dec)]
@@ -416,11 +454,15 @@ def run(args, controller):
             out["tools_used"] = pre_tools + [t for t in out.get("tools_used", []) if t not in pre_tools]
             ops = out["ops"]
             tr.rec = apply_ops(tr.rec, ops, tr)
+            if tr.uw_fix:
+                tr.set_uw_ref()
             entry = dict(decision_index=di, tokens_seen=tr.tokens_total, progress=round(tr.p, 4), val_loss=round(v, 4),
                          action=out["action"], action_args={"ops": ops} if ops else {}, tools_used=out.get("tools_used", []),
                          tool_results=out.get("tool_results"), final_review=rep.get("final_review"), agent_backend=controller.backend, model=getattr(controller, "model", None),
                          agent_tokens=out.get("agent_tokens", 0), wall_clock_s=round(time.time() - td, 1),
                          rationale=out.get("rationale", ""), hypothesis=out.get("hypothesis", ""), recipe_after=dict(tr.rec))
+            if tr.uw_fix:  # flag-gated: keep the ratios the agent saw (iteration-6 runs, job 2343684, predate this line)
+                entry["uw_report"] = rep.get("update_to_weight_ratio_since_last_decision")
             log.append(entry)
             with open(args.decision_log, "a") as f:
                 f.write(json.dumps(entry) + "\n")
@@ -462,6 +504,8 @@ def main():
                     help="at the LAST decision point, pre-compute EMA/averaging evals and show a finalization block (agent only)")
     ap.add_argument("--probe_min_frac", type=float, default=0.0,
                     help="branch_probe is refused (no tokens charged) at decisions with progress below this fraction (agent only; 0 = off)")
+    ap.add_argument("--uw_fix", action="store_true",
+                    help="report update/weight ratios vs the PREVIOUS decision's weights plus segment steps/LR (agent only; default off = legacy all-zero field)")
     ap.add_argument("--model", default="claude-sonnet-5-5")
     ap.add_argument("--budget_steps", type=int, default=None)
     ap.add_argument("--out_dir", default="results")

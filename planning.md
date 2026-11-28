@@ -123,3 +123,27 @@ Outcome (job 2343620, all COMPLETED): every seed set peak LR 1.1e-3 at 3% (no pr
 never triggered), chose "continue" at 10% without probing, moved the decay to 60-65% at the 40%/50% decision, and chose
 EMA at 97%. Non-default 9/33. Validation vs static: +0.0115/+0.0085/+0.0147 (mean +0.0116). Validation vs frozen: mean
 +0.034. The scorer's held-out test numbers are authoritative.
+
+## Iteration 6 design note (agent-only rerun, Slurm array 2343684)
+Diagnosis. `update_to_weight_ratio_since_last_decision` in the agent's state report was always 0.0 in every earlier
+iteration: the decision loop calls `tr.snapshot(di)` before `tr.report(...)`, and `report()` compared the current weights
+with `self.snapshots[-1]`, i.e. the snapshot just taken. Seed 2 of iteration 5 flagged the zeros as a "logging artefact".
+Change (primary agent arm only; all other runs and checkpoints untouched, md5-checked):
+1. `--uw_fix` (harness, default off = legacy all-zero field, byte-identical behaviour). When on, the harness stores the 5
+   reported tensors of the main-trajectory weights at step 0 and again after each decision's ops are applied (so a
+   rollback is reflected; without rollbacks this equals the previous decision's snapshot). The report then gives, per tensor,
+   `total_rel_change` = ||W_now - W_prev|| / ||W_now||, `total_over_sqrt_steps`, `total_over_steps`, plus
+   `segment_main_steps`, `segment_mean_lr` and `reference` (initial weights at the first decision). 3 significant figures.
+2. Prompt (controller, only with the flag): one neutral FIELD NOTE describing the field, saying it may be compared across
+   tensors/decisions as an effective-step-size gauge, and that per-step update/weight ratios ~1e-3 are commonly cited for
+   AdamW pretraining as a heuristic, not a target. No other prompt, action, tool, budget, model or schedule change.
+3. Iteration-5 agent artifacts archived in `results/archive_iter5_agent/` (runs, decisions, agent_raw, ckpt, analysis files,
+   md5 lists). Pre-declared primary: seeds 0-2 of this run, no seed mixing or selection.
+Pre-declared acceptance rule: keep the iteration-6 agent only if the validation paired mean vs static is >= +0.0116
+(the iteration-5 value); otherwise restore the iteration-5 artifacts from the archive and record the negative result.
+Outcome (job 2343684, all COMPLETED, 300,023,808 tokens each): every seed set peak LR 1.2e-3 at 3% and chose "continue"
+at 10%, 20% and 30% without changing the LR. The rationales cite per-step update/weight ratios ~1e-3 (10%), ~6e-4-9e-4 (20%)
+and ~4e-4-7e-4 (30-50%) as "no sign the LR is too high". Decay moved to 60-65% at 40%, EMA at 97%; non-default 9/33. Validation
+vs static: +0.0109/+0.0124/+0.0186 (mean +0.0140 >= +0.0116), so the rule says ACCEPT; vs frozen mean +0.0368. Non-agent
+checkpoint md5s are identical. The exact report values were not logged in this run; a flag-gated `uw_report` field in the
+decision log now records them.

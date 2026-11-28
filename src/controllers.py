@@ -103,6 +103,7 @@ class Claude:
         self.dec_points = None  # set by the harness (includes any --extra_decision_fracs)
         self.lr_prior_on = bool(getattr(args, "lr_prior", False))
         self.probe_min_frac = float(getattr(args, "probe_min_frac", 0.0) or 0.0)
+        self.uw_fix = bool(getattr(args, "uw_fix", False))
         self.tmp = tempfile.mkdtemp(prefix="claude_agent_")
 
     def _call(self, prompt):
@@ -227,6 +228,12 @@ class Claude:
         if self.memory_on and self.memory:
             parts.append("YOUR MEMORY (your own previous decisions in THIS run, with hypotheses and evidence; check whether your "
                          "hypotheses were borne out):\n" + json.dumps(self.memory[-12:], indent=0))
+        if self.uw_fix:
+            parts.append("FIELD NOTE: update_to_weight_ratio_since_last_decision is the relative weight change ||W_now - W_prev|| / ||W_now|| "
+                         "since the previous decision (since step 0 at the first decision), measured on the main trajectory, for 5 tensors; "
+                         "segment_main_steps and segment_mean_lr describe that segment, and total_over_sqrt_steps / total_over_steps are the "
+                         "total divided by sqrt(steps) / steps. It can be compared across tensors and decisions as a gauge of effective step size; "
+                         "per-step update/weight ratios around 1e-3 are commonly cited for AdamW pretraining, but this is a heuristic, not a target.")
         parts.append("CURRENT TRAINING STATE (validation split only):\n" + json.dumps(rep))
         if fr is not None:
             parts.append(self._final_review_text(fr))
