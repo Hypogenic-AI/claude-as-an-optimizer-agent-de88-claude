@@ -346,6 +346,12 @@ def run(args, controller):
     t0 = time.time()
     n_dec = int(round(1 / args.cadence)) - 1 if controller is not None else 0
     dec_points = [(i + 1) * args.cadence for i in range(n_dec)]
+    if controller is not None and args.extra_decision_fracs:
+        # agent-only extra decision points (e.g. 0.03 = right after warmup); sorted, de-duplicated, contiguous indices
+        extra = [float(x) for x in args.extra_decision_fracs.split(",") if x.strip()]
+        dec_points = sorted(set(round(x, 6) for x in dec_points + extra))
+    if controller is not None and hasattr(controller, "set_decision_points"):
+        controller.set_decision_points(dec_points)
     di, last_dec_step, log = 0, 0, []
     while tr.can_step():
         tr.train_step()
@@ -399,7 +405,9 @@ def main():
     ap.add_argument("--recipe", required=True, help="JSON recipe")
     ap.add_argument("--controller", default="none", choices=["none", "frozen", "rule", "random", "claude"])
     ap.add_argument("--cadence", type=float, default=0.1)
+    ap.add_argument("--extra_decision_fracs", default="", help="comma-separated extra decision fractions (agent arms only; default none)")
     ap.add_argument("--variant", default="full", help="agent design variant")
+    ap.add_argument("--lr_prior", action="store_true", help="add the LR prior-evidence block to the Claude agent prompt (agent only)")
     ap.add_argument("--model", default="claude-sonnet-5-5")
     ap.add_argument("--budget_steps", type=int, default=None)
     ap.add_argument("--out_dir", default="results")

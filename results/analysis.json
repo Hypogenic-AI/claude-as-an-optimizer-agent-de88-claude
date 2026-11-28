@@ -11,11 +11,11 @@
   },
   "claude_agent": {
    "n": 3,
-   "mean": 3.88785,
+   "mean": 3.8806399999999996,
    "per_seed": {
-    "0": 3.88198,
-    "1": 3.893,
-    "2": 3.88857
+    "0": 3.87778,
+    "1": 3.87919,
+    "2": 3.88495
    }
   },
   "claude_c05": {
@@ -56,16 +56,16 @@
     1,
     2
    ],
-   "gain_mean": -0.0038733333333333952,
+   "gain_mean": 0.0033366666666666176,
    "ci95": [
-    -0.017409361505934633,
-    0.009662694839267844
+    -0.0005568840678092722,
+    0.007230217401142507
    ],
-   "p_ttest": 0.34338020413976833,
+   "p_ttest": 0.06631868007887536,
    "per_seed": [
-    -0.002650000000000041,
-    -0.009830000000000005,
-    0.0008599999999998609
+    0.0015499999999999403,
+    0.0039799999999998725,
+    0.0044800000000000395
    ]
   },
   "frozen": {
@@ -74,26 +74,27 @@
     1,
     2
    ],
-   "gain_mean": 0.0189199999999999,
+   "gain_mean": 0.026129999999999914,
    "ci95": [
-    -0.0018490403631662954,
-    0.03968904036316609
+    0.01648169099444551,
+    0.035778309005554315
    ],
-   "p_ttest": 0.05935451318212164,
+   "p_ttest": 0.0072842603260027785,
    "per_seed": [
-    0.026409999999999823,
-    0.00990000000000002,
-    0.020449999999999857
+    0.030609999999999804,
+    0.023709999999999898,
+    0.024070000000000036
    ]
   }
  },
  "decisions": {
   "claude_agent_s0": {
-   "n": 9,
-   "nondefault": 1,
+   "n": 10,
+   "nondefault": 2,
    "actions": [
-    "continue",
+    "set_lr",
     "start_decay",
+    "continue",
     "continue",
     "continue",
     "continue",
@@ -104,14 +105,15 @@
    ],
    "tool_counts": {},
    "decisions_with_any_tool": 0,
-   "agent_tokens": 242613,
-   "agent_wall_s": 55.5,
+   "agent_tokens": 273824,
+   "agent_wall_s": 60.2,
    "budget_ratio": 1.0
   },
   "claude_agent_s1": {
-   "n": 9,
+   "n": 10,
    "nondefault": 2,
    "actions": [
+    "set_lr",
     "continue",
     "continue",
     "start_decay",
@@ -120,35 +122,35 @@
     "continue",
     "continue",
     "continue",
-    "set_final_weights"
-   ],
-   "tool_counts": {
-    "ema_eval": 1,
-    "avg_eval": 1
-   },
-   "decisions_with_any_tool": 1,
-   "agent_tokens": 267540,
-   "agent_wall_s": 67.3,
-   "budget_ratio": 1.0
-  },
-  "claude_agent_s2": {
-   "n": 9,
-   "nondefault": 2,
-   "actions": [
-    "continue",
-    "continue",
-    "start_decay",
-    "continue",
-    "continue",
-    "continue",
-    "continue",
-    "continue",
-    "compound"
+    "continue"
    ],
    "tool_counts": {},
    "decisions_with_any_tool": 0,
-   "agent_tokens": 237166,
-   "agent_wall_s": 55.1,
+   "agent_tokens": 280373,
+   "agent_wall_s": 60.1,
+   "budget_ratio": 1.0
+  },
+  "claude_agent_s2": {
+   "n": 10,
+   "nondefault": 1,
+   "actions": [
+    "compound",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue",
+    "continue"
+   ],
+   "tool_counts": {
+    "branch_probe": 1
+   },
+   "decisions_with_any_tool": 1,
+   "agent_tokens": 306353,
+   "agent_wall_s": 137.9,
    "budget_ratio": 1.0
   },
   "claude_c05_s0": {

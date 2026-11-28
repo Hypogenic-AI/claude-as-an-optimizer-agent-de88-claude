@@ -1,0 +1,221 @@
+You are working on an existing research project. The user has provided feedback and directions below.
+
+
+═══════════════════════════════════════════════════════════════════════════════════════════════
+                              USER FEEDBACK / DIRECTIONS
+═══════════════════════════════════════════════════════════════════════════════════════════════
+
+# AutoResearch Proposal
+
+## Target
+Experiment-stage modification only.
+
+## Previous attempts from this node
+None. This is attempt 1 from parent node `472afdb`.
+
+Here is where the parent's public scores stand (300M tokens per run, GPT-2 small, 3 paired seeds):
+- `gain_over_frozen` = +0.0195 (satisfied).
+- `compute_budget_ratio` = 1.0 and `min_token_budget` = 300,023,808 (both satisfied).
+- **`gain_over_best_static` = -0.0026 (bottleneck, not satisfied).** The per-seed values are -0.0030, -0.0053 and +0.0005. The agent arm is about 0.003 nats behind `adamw_wsd_lr1.5e-3`.
+- **`agent_nondefault_action_fraction` = 5/27 = 0.185 (not satisfied, just short).**
+
+The decision logs and REPORT.md (section 5.1) show what the agent did:
+- It made one useful move per seed: it pulled the decay start from 90% to about 50-55%, using a floor of 0.05.
+- At the end it chose EMA or last weights.
+- It **never changed the peak LR**, which stayed at the transferred 6e-4. The static arm runs at 1.5e-3 and decays to 0.
+- Its first decision comes at 10% of the budget, and the prompt gives no evidence about LR at this batch size. (The pilot table was dropped at 300M.)
+
+The remaining gap is therefore most plausibly the peak-LR miscalibration that the agent was never prompted or equipped to fix. The decay timing is already mostly corrected.
+
+## Proposed modification
+Give the primary Claude agent an **early LR-calibration decision plus honest LR prior evidence**. Then rerun only the 3 `claude_agent` seeds at the same 300M budget. Concretely:
+
+1. **Extra early decision point (agent arms only).**
+   - Add a harness option such as `--extra_decision_fracs 0.03`. It inserts one more decision right after warmup ends (about step 275, 3% of the budget) before the regular 10%, 20%, … 90% points. That makes 10 decisions per seed.
+   - Pass this option only for `claude_agent`.
+   - Sort the decision points, keep `decision_index` contiguous, and make the prompt's "N decision points" text match.
+   - An LR change made at 3% has about 97% of the run to pay off. A change made at 10% has 90%.
+   - Frozen, static, rule and random runs must be byte-for-byte unaffected. Gate everything behind the flag; the default stays empty.
+
+2. **LR prior-evidence block in the agent prompt (`src/controllers.py`, `_prompt`).**
+   - Add a short, clearly labelled block: "PRIOR EVIDENCE (not from this run)".
+   - (a) The transferred 6e-4 was tuned at 0.5M tokens/step. This run uses 32K tokens/step at a 33x shorter horizon. Common small-batch practice for 124M AdamW over a few hundred million tokens uses peak LRs around 1e-3 to 3e-3.
+   - (b) Include the archived 6.5M-token sweep from `results/archive_6M/runs/adamw_{wsd,cosine}_lr*_gpt2_small_s0.json`: final `val_loss` by peak LR. Label it explicitly as short-horizon evidence that may overstate the optimal LR.
+   - (c) Note that `set_lr` takes effect immediately, while warmup has already ended. Note that the decay `min_lr_ratio` can be set to 0.
+   - Do **not** include any number from the 300M static arm, the held-out test, or the scorer output. Do not hard-code an action: the agent still decides.
+   - Keep the existing honest wording about probe cost. The agent may still use `branch_probe` at the 3% point (for example, 6e-4 vs 1.5e-3 vs 2.5e-3 for a short window). Any probe tokens are counted as before.
+   - Keep the ops cap at ≤2 configs so `compute_budget_ratio` stays at or below 1.0.
+
+3. **Rerun scope (DSI Slurm only).**
+   - Read `.claude/skills/dsi-slurm-native/SKILL.md` and follow it.
+   - Submit a 3-task array of `claude_agent` seeds 0, 1, 2 (one GPU each, about 50 min; reuse `scripts/run_array.sbatch` / `scripts/run_group.sbatch` and the `CPATH` fix from job 2343418).
+   - Slurm logs and `job.json` go under `dsi-slurm-artifacts/<JOB_ID>/`.
+   - Nothing may train, evaluate or smoke-test on the login node. Any quick check must be a short Slurm job.
+   - Overwrite only the `claude_agent_gpt2_small_s{0,1,2}` checkpoint, decision log, run json and `agent_raw` files.
+   - Keep the existing frozen, static, rule, random and `claude_c05` artifacts unchanged. Their trajectories do not depend on the agent-only flag, and the same seed still means the same init and data order (counter-based RNG keyed on seed and step).
+   - If the CLI or GPUs are unavailable, report that as a blocker; do not switch backend.
+
+4. **Rebuild the manifest and analysis** with `src/build_manifest.py`:
+   - `token_budget` = 300,023,808 for every run;
+   - `tokens_processed_total` must include any probe tokens;
+   - `claude_agent` stays the only `primary: true` arm;
+   - frozen stays `paired_with: "claude_agent"`.
+
+   Update REPORT.md: the new design, the agent's behaviour (did it change the LR, and when), and validation-split statistics only.
+
+Do **not** add or retune any static arm in this pass. A stronger static would move the target, and the 60-minute session cannot also afford a 300M sweep.
+
+## Keep fixed
+- Do not rerun resource finding.
+- Do not modify scoring/interface.md.
+- Do not read or modify hidden scoring files.
+- Keep the research question fixed.
+- Keep the same 300,023,808-token budget, GPT-2-small 124M model, data and seeds.
+- Leave the frozen, static (`adamw_wsd_lr1.5e-3`), rule, random and `claude_c05` runs and checkpoints untouched.
+- Keep the agent model (`claude-sonnet-5-5` via `claude -p --output-format json`) and the full token accounting.
+- Do not hard-code agent actions; the change is in the information given to the agent and the decision cadence.
+
+## Expected artifacts to update
+- `src/harness.py`: the agent-only extra decision fraction(s) flag.
+- `src/controllers.py`: the prior-evidence block and the decision-count text.
+- `scripts/` sbatch and run list for the 3-seed `claude_agent` rerun.
+- `results/ckpt/claude_agent_gpt2_small_s{0,1,2}.pt`.
+- `results/decisions/claude_agent_gpt2_small_s{0,1,2}.jsonl`.
+- `results/runs/claude_agent_*.json` and `results/agent_raw/claude_agent_*.jsonl`.
+- `results/final_runs.json` and `results/analysis.json`.
+- `REPORT.md`, plus `planning.md` (design note) and `figures/curves_seed0.png` if it is regenerated.
+- `dsi-slurm-artifacts/<JOB_ID>/`.
+
+## Success expectation
+- **`gain_over_best_static` (the bottleneck, currently -0.0026).** The agent already roughly matches the static recipe's decay timing while running at 2.5x lower peak LR. If it raises the peak LR toward roughly 1.2e-3 to 2e-3 early, and keeps its earlier decay (ideally to a floor near 0), its final loss should drop below the static arm's. This is expected to turn the gain positive, aiming for ≥ +0.003.
+- **`gain_over_frozen`** should grow further above its current +0.0195, because the frozen runs are unchanged.
+- **`agent_nondefault_action_fraction` (currently 0.185).** This should cross 0.2. Each seed now has 10 decisions. The likely set_lr at 3%, plus start_decay and a final-weights choice, gives about 3/10 per seed.
+- **`compute_budget_ratio` and `min_token_budget`** should stay at 1.0 and 300,023,808, because probes remain within budget accounting.
+- **Risk.** If the agent still declines to change the LR, `gain_over_best_static` stays near -0.003. The decision logs will then show this clearly, which is itself an informative result about agent conservatism.
+
+
+
+════════════════════════════════════════════════════════════════════════════════
+COMPUTE BACKEND: dsi-slurm-native
+════════════════════════════════════════════════════════════════════════════════
+
+NeuriCo is running directly on the DSI cluster (login or head node). This
+workspace is on the cluster's shared filesystem, so Slurm jobs can read and
+write it in place. There is no remote workspace, no SSH hop, and no rsync.
+
+Use the `.claude/skills/dsi-slurm-native/` skill for any training, evaluation,
+or batch execution. Before writing or submitting Slurm jobs, read
+`.claude/skills/dsi-slurm-native/SKILL.md` and follow its guidance.
+
+This machine is a shared login node: do not run training, evaluation, model
+selection, benchmarking, scored-output generation, smoke tests, or
+result-changing validation here. Local commands may inspect files, edit code,
+prepare scripts, package inputs, and verify results that jobs wrote.
+
+DSI Slurm (`sbatch`, `srun`, `salloc`, run directly here) is the only allowed
+compute surface for experiment workload.
+
+When using this backend:
+
+1. Submit jobs with the workspace root as the working directory
+   (`sbatch --chdir="$PWD"`), so outputs land at the same relative paths.
+2. Run the skill's setup/discovery checks before the first submission.
+   Surface missing account, partition, module, storage, or GPU details in the
+   final report instead of guessing.
+3. Start with a cheap smoke job when possible, then scale to the full run.
+4. Write each job's Slurm logs and `job.json` under
+   `dsi-slurm-artifacts/<JOB_ID>/`. NeuriCo runtime archives that directory
+   into logs after the stage.
+5. Do not leave jobs running when you finish; cancel anything you no longer
+   need with `scancel`.
+6. Do not write important outputs only to node-local scratch; copy them into
+   the workspace before the job ends.
+
+Do not use SSH to `login.ds`, Modal, or any other backend unless the user
+reruns NeuriCo with a different `--compute-backend`.
+
+If `.claude/skills/dsi-slurm-native/SKILL.md` is missing, `sbatch` is unavailable, or required
+details such as account, partition, or GPU type are unavailable, do not switch
+to another backend. Record the missing requirement clearly in
+REPORT.md or the comment-handler summary, mark the experiment as blocked by configuration, and keep any
+local preparatory work reproducible.
+
+
+═══════════════════════════════════════════════════════════════════════════════════════════════
+                              WORKSPACE
+═══════════════════════════════════════════════════════════════════════════════════════════════
+
+Working Directory: /net/spaces/scratch/chenhao/NeuriCo/workspaces/claude-as-an-optimizer-agent-de88-claude
+Research Title: Claude as an Optimizer Agent for Language Model Pretraining: Lowering Held-out Loss at Fixed ComputeDomain: machine_learning
+═══════════════════════════════════════════════════════════════════════════════════════════════
+                       CROSS-RUN WHITEBOARD (active tips)
+═══════════════════════════════════════════════════════════════════════════════════════════════
+
+Tips carried over from prior AutoResearch attempts (including REJECTED ones)
+that earlier comment handlers thought were worth keeping. These persist across
+attempts. Treat them as hints, not ground truth. If a tip contradicts your
+reasoning or the current scoring rules, ignore it (and you may leave it for
+the next handler to consider).
+
+The `whiteboard` console script (installed on PATH; auto-detects the
+workspace by walking up from cwd) is your only interface to the file.
+Do NOT edit `logs/experiment-autoresearch/whiteboard.json` directly.
+
+  whiteboard view
+
+  whiteboard add-tip \
+      --category insight|design|pitfall|code_pattern|informative \
+      --content "<a short piece of advice for the next handler>" \
+      [--affects file1,file2] \
+      [--author "comment_handler@$(git rev-parse --short HEAD)"]
+
+  whiteboard clear-tip <TIP_ID> \
+      [--author "comment_handler@..."]
+
+Guidelines for you (the comment_handler):
+
+- **Add a tip** during your work if you notice a design or insight that
+  should survive even if your overall attempt is rejected. Keep tips short
+  (a few sentences). Use `informative` for general experiment wisdom that
+  future runs of ANY variety should carry forward; use the others for
+  attempt-specific advice.
+- **Clear a tip** when you actually incorporated its advice into your
+  edits. This is your credit-taking mechanism. You cannot clear tips of
+  category=informative (only the proposer can prune those).
+- Your work still gets scored on the sealed dev set, not on tips.
+
+Current active tips (empty if none):
+
+_(whiteboard has no active tips)_
+
+
+═══════════════════════════════════════════════════════════════════════════════════════════════
+                              INSTRUCTIONS
+═══════════════════════════════════════════════════════════════════════════════════════════════
+
+1. First, review the existing work to understand the current state:
+   - Read REPORT.md, README.md, or planning.md for context
+   - Check src/ for implementation, paper_draft/ for writing
+   - Look at results/ and figures/ for existing outputs
+
+2. Then address the user's feedback. The scope should match what they're asking for:
+   - Could be small fixes, could be major restructuring
+   - Could be new analysis, new writing, or new research directions
+   - Let the user's comments guide the scope of changes
+
+3. During your work, use the whiteboard CLI above to add tips you want to
+   carry forward and clear tips you incorporated.
+
+4. When done, update documentation to reflect what changed.
+
+If the research virtual environment exists (.venv/), activate it.
+If you need new packages, use `uv add --project .` so the
+dependency metadata stays in the dedicated research environment directory.
+
+If .neurico/idea.yaml declares local_resources, those remain binding during
+iterations: staged datasets (datasets/local/) are the mandated data, and any
+function marked required_for_evaluation must keep handling all evaluation.
+Never edit files under code/local/ -- they are fingerprinted at staging and
+the scorer rejects the run if they change.
+
+Start by exploring the workspace, then proceed with the user's directions.

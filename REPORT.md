@@ -3,16 +3,23 @@
 > **Scoring mode.** Held-out test loss, the gains over the frozen and static arms, and the scored action-rate and compute metrics
 > are computed by the external scorer (`scoring/eval.py`) from `results/final_runs.json`, the checkpoints in `results/ckpt/`
 > and the decision logs in `results/decisions/`. This report therefore gives **no measured loss numbers**. It describes the
-> design and protocol, and reports qualitative behaviour from the decision logs. The validation-split statistics the harness
-> logged are in `results/analysis.json`, and the scorer's output is the authoritative result.
+> design and protocol, and reports behaviour from the decision logs. The only loss numbers here are **validation-split**
+> statistics the harness logged (`results/analysis.json`); held-out test results come only from the scorer and are authoritative.
+
+> **Iteration 2 (this version).** The three primary `claude_agent` seeds were rerun with two agent-only changes. First, an
+> extra decision at 3% of the budget, right after warmup (`--extra_decision_fracs 0.03`), giving 10 decisions per seed.
+> Second, a "PRIOR EVIDENCE (not from this run)" block about the peak LR in the prompt (`--lr_prior`). All other arms and
+> their checkpoints are byte-for-byte unchanged; their md5 sums were checked before and after. The iteration-1 agent
+> artifacts are kept in `results/archive_prev_agent/`. See Sections 4 and 5.1–5.2.
 
 ## 1. Executive summary
 **Question.** At an identical, fully accounted budget of 300M training tokens, can Claude (Claude Code CLI, `claude -p`) steer
 GPT-2-small (124M) pretraining online and reach a lower held-out loss than (a) the same harness frozen on a transferred recipe,
 and (b) a strong static recipe chosen for this budget?
 
-**What was run.** One Slurm array of 12 single-GPU runs, each at 300,023,808 tokens:
-- Primary Claude agent, 3 paired seeds, decisions every 10%.
+**What was run.** One Slurm array of 12 single-GPU runs, each at 300,023,808 tokens (job 2343418). The primary agent's
+3 seeds were then rerun with the iteration-2 design (job 2343499):
+- Primary Claude agent, 3 paired seeds, decisions at 3% and then every 10% (10 decisions).
 - Frozen agent, 3 seeds: same harness and start, every decision is "continue".
 - Static AdamW-WSD at a budget-appropriate LR, 3 seeds.
 - One seed each of a rule-based controller, a random controller, and a Claude variant deciding every 5%.
@@ -68,8 +75,23 @@ found Claude answering "continue" at every decision. This study builds in the fi
 | Information | Validation history; smoothed train curve; grad-norm mean/max; clip rate; spike count; update/weight ratios of 5 tensors; snapshot list; current recipe; own memory (hypotheses, ops, tool results) | same |
 | Tools | `branch_probe` (≤2 configs × 20–300 steps from the current state on the same upcoming data, tokens charged), `ema_eval`, `avg_eval` (free, forward only) | same |
 | Actions | set_lr, start_decay (time/shape/floor), set_wd, set_clip, set_batch, set_beta2, rollback, set_final_weights (last/EMA/avg_last_k); any list = compound | same |
-| Cadence | every 10% (9 decisions) | every 5% (19 decisions) |
+| Cadence | 3% (right after warmup) + every 10% (10 decisions) | every 5% (19 decisions) |
+| LR prior block | yes (see below) | no (iteration-1 prompt) |
 | Model | `claude-sonnet-5-5` via `claude -p --output-format json` | same |
+
+**LR prior-evidence block (iteration 2, `Claude._lr_prior_text` in `src/controllers.py`).** It is labelled "not from this
+run" and contains three parts:
+- (a) The transfer context. 6e-4 was tuned at 0.5M tokens/step over about 10B tokens; this run uses 32K tokens/step over a
+  33x shorter horizon. Common small-batch practice for 124M AdamW over a few hundred million tokens uses about 1e-3 to 3e-3.
+- (b) The archived 6.5M-token sweep (`results/archive_6M/runs/adamw_{wsd,cosine}_lr*_gpt2_small_s0.json`), verbatim. It
+  is labelled as very-short-horizon, different-batch (16K tokens/step) evidence. In that sweep the *lower* LRs won (WSD:
+  6e-4 best; cosine: 6e-4, then 3e-4), so it pulls against (a) rather than towards a higher LR.
+- (c) Mechanics: warmup has ended, `set_lr` acts immediately, `min_lr_ratio` may be 0, and `branch_probe` can compare LRs
+  at the stated token cost.
+
+The block contains no number from the 300M static arm, the held-out test or the scorer, and no action is hard-coded. The
+extra decision point is gated behind a flag that defaults to empty. Decision points are sorted, and `decision_index` stays
+contiguous.
 
 Sonnet was chosen over Opus for latency: training stalls while the agent thinks. Every raw CLI response, with usage and cost,
 is saved in `results/agent_raw/`.
@@ -84,8 +106,9 @@ is saved in `results/agent_raw/`.
 | random | random | 0 | transferred; random action with p=0.5 at each decision |
 | claude_c05 | agent (non-primary) | 0 | transferred; 5% cadence |
 
-The static LR was not swept at 300M (time). It was chosen from the 6.5M-token sweep of attempt 1, where higher LRs were
-better, and from common small-batch AdamW practice for 124M models.
+The static LR was not swept at 300M (time). It was chosen from common small-batch AdamW practice for 124M models.
+(Correction: an earlier version of this report said the attempt-1 6.5M-token sweep favoured higher LRs. It did not: in that
+400-step sweep 6e-4 was best for WSD and 6e-4/3e-4 for cosine. That sweep is far too short to say anything about 300M.)
 
 ### Statistics
 The unit of pairing is the seed (same init and same data order). `src/build_manifest.py` computes paired per-seed
@@ -95,7 +118,8 @@ differences on the validation split, with their mean, a 95% t-interval, and a on
 ### Compute
 - GPUs: A100 80GB PCIe nodes (j005-ds, h002, j004-ds) and H200 nodes (o001), one GPU per run.
 - Wall time: about 46 min per run.
-- Slurm logs: `dsi-slurm-artifacts/2343418/`. The first array, `2343406`, failed at compile time because the system Python had no
+- Slurm logs: `dsi-slurm-artifacts/2343418/` (all 12 iteration-1 runs) and `dsi-slurm-artifacts/2343499/` (iteration-2
+  agent rerun: 3 × A100 80GB, nodes j004-ds/j005-ds, 44–50 min each). The first array, `2343406`, failed at compile time because the system Python had no
   `Python.h`; it was fixed by pointing `CPATH` at the headers of a uv-installed CPython 3.12.
 
 ## 5. Results
@@ -104,10 +128,35 @@ agent tokens and wall time), and `figures/curves_seed0.png` (training-loss and a
 
 Agent behaviour (qualitative, from `results/decisions/`): see Section 5.1.
 
-### 5.1 Agent behaviour
-The counts below come straight from the decision logs. They are not loss values.
+### 5.1 Agent behaviour, iteration 2 (current primary `claude_agent`, 3 seeds × 10 decisions)
+- **It changed the peak LR at the 3% decision on every seed.** Seed 0 set 1.0e-3, seed 1 set 1.1e-3, and seed 2 set
+  1.0e-3. Iteration 1 never changed the LR.
+- **Seed 2 probed first.** It ran `branch_probe` with {} versus `peak_lr` 1.2e-3, 2 × 150 steps (9.8M tokens, charged to
+  the budget). The probe *favoured the control* on validation (5.991 vs 6.061), although training loss favoured 1.2e-3. The
+  agent wrote that the probe was too short to separate a transient from a real effect. It then chose the compromise of
+  1.0e-3 and, in the same compound action, moved the decay to 60% (linear, floor 0.02).
+- **Decay timing.** Seed 0 moved the decay to 65% (cosine, floor 0.02) at the 10% decision. Seed 1 moved it to 50% (cosine,
+  floor 0.02) at the 30% decision. No seed used a floor of 0.
+- **Everything else was "continue".** There were no rollbacks and no wd, clip, batch or beta2 changes. At the 90% decision
+  every seed kept the last weights. The stated reason was that EMA and snapshot averages lag a still-falling loss.
+- **Action counts.** The actions per seed were `set_lr`, `start_decay` (seed 0); `set_lr`, `start_decay` (seed 1); and one
+  `compound` (seed 2). That is 5 non-default decisions out of 30 (0.167), *lower* than iteration 1's 5/27. The LR change
+  was added, but the free end-of-run final-weights actions of iteration 1 disappeared. Seed 2 also folded both of its
+  changes into one compound decision, which counts once.
+- **Token accounting.** Every run processed exactly 300,023,808 tokens. Seed 2's probe tokens are included in that total,
+  so its main trajectory has 8856 instead of 9156 optimizer steps.
 
-**Primary agent (3 seeds × 9 decisions).**
+### 5.2 Validation-split comparison (n = 3 paired seeds; `results/analysis.json`; not the held-out test)
+| Comparison (other − agent; > 0 = agent lower) | per seed (s0, s1, s2) | mean | 95% t-CI | p |
+|---|---|---|---|---|
+| vs frozen | +0.0306, +0.0237, +0.0241 | +0.0261 | [+0.016, +0.036] | 0.007 |
+| vs static `adamw_wsd_lr1.5e-3` | +0.0015, +0.0040, +0.0045 | +0.0033 | [−0.0006, +0.0072] | 0.066 |
+
+For reference, iteration 1's agent was behind the static arm on validation on two of three seeds. The current agent is
+lower than the static arm on all three seeds, but with n = 3 the interval still includes 0. Whether this carries over to
+the held-out test is for the scorer to decide.
+
+### 5.3 Agent behaviour, iteration 1 (archived in `results/archive_prev_agent/`, 3 seeds × 9 decisions)
 - Unlike the predecessor CIFAR-10 study (70/70 "continue"), the agent acted on every seed, and its actions were consistent across seeds.
 - Its first non-default action was always `start_decay`, taken at the 20–30% decision. It moved the WSD decay start from the
   transferred 90% to about 50–55% of the budget (cosine or linear, floor 0.05). In effect it recognised that a 10B-token
@@ -128,7 +177,7 @@ The counts below come straight from the decision logs. They are not loss values.
 - The rule controller fired its fixed-point decay at 60% and chose EMA weights at the end.
 - The random controller changed the weight decay, the LR (three times) and the decay start.
 
-**Token accounting.** Because no branch probes were run, every run processed exactly its budget of 300,023,808 tokens.
+**Token accounting (iteration 1).** No branch probes were run; every run processed exactly 300,023,808 tokens.
 
 ## 6. Discussion
 - **Where the agent's value comes from.** In this setup, the agent's value as an in-run controller is concentrated in one
@@ -142,9 +191,19 @@ The counts below come straight from the decision logs. They are not loss values.
   budget for a useful probe) and warns that short probes are biased toward LR cuts.
 - **What a better probe tool might need.** Either a cheaper proxy (a short cooldown probe that predicts the final loss) or
   pilot tables of full-horizon outcomes. Attempt 1 used such pilot tables, but at a budget too small to be meaningful.
-- **Why no LR change.** The agent never altered the peak LR, even though the transferred LR (6e-4) is lower than the static
-  arm's 1.5e-3. Gains over a well-chosen static recipe would probably require LR increases, which neither the agent's reasoning
-  nor any probe evidence motivated.
+- **The LR change (iteration 2).** In iteration 1 the agent never altered the peak LR. Its first decision came at 10%,
+  and it had no LR evidence for this batch size. With a decision right after warmup and an honest prior block, all three
+  seeds raised the LR, but moderately (1.0–1.1e-3, below the static arm's 1.5e-3).
+  - The block contained mixed evidence: the practice prior pointed up, and the archived short sweep pointed down. Seed 2's
+    own probe also pointed down on validation.
+  - The agent chose a cautious compromise instead of jumping to the top of the practice range. That combination (higher
+    LR, earlier and long decay to 0.02×) is what now sits ahead of the static recipe on validation.
+- **Information and cadence, not action space, were the bottleneck.** The set of possible actions was the same in both
+  iterations. What changed was *when* the agent was asked first and *what evidence* it saw.
+- **The action-rate metric moved the wrong way.** Raising the LR replaced, rather than added to, other non-default
+  actions. In iteration 1 the end-of-run final-weights choices counted as non-default. In iteration 2 the agent kept the
+  last weights by "continue", with a stated reason. A metric that counts non-"continue" decisions therefore penalises
+  this more decisive but less fidgety agent.
 
 ## 7. Limitations
 - **Static baseline not tuned at the full budget.** It is one plausible strong recipe. The "gain over best static" therefore
@@ -161,7 +220,11 @@ The counts below come straight from the decision logs. They are not loss values.
 - **Session time.** The 300M-token runs (about 46 min each) pushed the session past its 60-min limit.
 
 ## 8. Conclusions and next steps
-**Agent behaviour.** With memory, compound actions, an explicit transferred-recipe context and a 10% cadence, Claude does
+**Iteration 2.** With one decision right after warmup and an honest LR prior, the agent raised the transferred peak LR
+on every seed (to about 1e-3) and kept its earlier, longer decay. On the validation split it is now lower than the static
+WSD recipe on 3/3 seeds (mean +0.0033, CI includes 0) and lower than the frozen arm on 3/3 seeds (mean +0.026).
+
+**Agent behaviour (iteration 1).** With memory, compound actions, an explicit transferred-recipe context and a 10% cadence, Claude does
 act during 300M-token GPT-2-small pretraining. Its main, consistent intervention is to move the WSD decay much earlier than
 the transferred recipe planned, followed by an end-of-run choice of final weights (EMA or last).
 

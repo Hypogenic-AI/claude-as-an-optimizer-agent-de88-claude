@@ -66,3 +66,18 @@ Non-trivial action rate and non-zero tool usage.
 - "primary": exactly one agent arm per arch is primary (`claude_agent`).
 - The static arm is `adamw_wsd_lr1.5e-3` (arm_type static). It is the only static arm, so it is the 'best static' by construction.
 - `tokens_processed_total` counts every training token, including branch probes and rolled-back work.
+
+## Iteration 2 design note (agent-only rerun, Slurm array 2343499)
+Diagnosis from iteration 1 decision logs: the agent fixed the decay timing (90% -> ~50-55%) but never touched the transferred
+peak LR (6e-4); its first decision came only at 10% and the prompt carried no LR evidence for this batch size.
+Change (agent arm only; frozen/static/rule/random/claude_c05 runs and checkpoints untouched):
+1. `--extra_decision_fracs 0.03` (harness): one extra decision right after warmup (~step 275). Points are sorted and
+   de-duplicated, decision_index stays contiguous -> 10 decisions/seed. Default is empty, so other arms are byte-identical.
+2. `--lr_prior` (controller): a "PRIOR EVIDENCE (not from this run)" block: (a) the 6e-4 transfer context and common
+   small-batch practice (~1e-3..3e-3); (b) the archived 6.5M-token sweep (`results/archive_6M/runs/adamw_{wsd,cosine}_lr*_s0.json`)
+   verbatim, with the caveat that it is very-short-horizon, different-batch (16K tok/step) evidence -- note that in that sweep
+   the LOWER LRs (3e-4/6e-4) won, so it does not simply push the agent up; (c) mechanics (set_lr immediate, warmup over,
+   min_lr_ratio may be 0, branch_probe can compare LRs at stated cost). No numbers from the 300M static arm or the held-out test.
+   No action is hard-coded.
+3. Rerun only claude_agent seeds 0-2 at the same 300,023,808-token budget; previous agent artifacts are archived in
+   `results/archive_prev_agent/` for the before/after comparison.

@@ -97,6 +97,8 @@ class Claude:
             os.remove(self.calls_log)
         self.pilot = None
         self.cadence = args.cadence
+        self.dec_points = None  # set by the harness (includes any --extra_decision_fracs)
+        self.lr_prior_on = bool(getattr(args, "lr_prior", False))
         self.tmp = tempfile.mkdtemp(prefix="claude_agent_")
 
     def _call(self, prompt):
@@ -121,13 +123,48 @@ class Claude:
                 time.sleep(3)
         return None, 0, time.time() - t0
 
+    def set_decision_points(self, pts):
+        self.dec_points = list(pts)
+
+    def _schedule_text(self):
+        regular = [(i + 1) * self.cadence for i in range(int(round(1 / self.cadence)) - 1)]
+        pts = self.dec_points or regular
+        extra = [x for x in pts if all(abs(x - r) > 1e-6 for r in regular)]
+        txt = f"{len(pts)} decision points (every {int(self.cadence*100)}% of the budget"
+        if extra:
+            txt += ", plus an extra early point at " + ", ".join(f"{x*100:g}%" for x in extra) + " of the budget, right after warmup"
+        return txt + ")"
+
+    def _lr_prior_text(self):
+        import glob
+        rows = []
+        for f in sorted(glob.glob(os.path.join(ROOT, "results/archive_6M/runs/adamw_*_lr*_gpt2_small_s0.json"))):
+            d = json.load(open(f))
+            sched = "wsd(linear decay over last 40% to 0)" if "_wsd_" in os.path.basename(f) else "cosine(to 0.1x)"
+            rows.append(dict(schedule=sched, peak_lr=d["start_recipe"]["peak_lr"], final_val_loss=d["val_loss"]))
+        rows.sort(key=lambda r: (r["schedule"], r["peak_lr"]))
+        return (
+            "PRIOR EVIDENCE (not from this run; use your own judgement on how much weight it deserves):\n"
+            "(a) The transferred peak LR 6e-4 was tuned for ~0.5M tokens/step over ~10B tokens. This run uses 32K tokens/step "
+            "(16x smaller batch) and a ~33x shorter horizon. Common small-batch practice for 124M-parameter AdamW models trained "
+            "for a few hundred million tokens uses peak LRs of roughly 1e-3 to 3e-3; the right value for this run is not known.\n"
+            "(b) An archived, very short sweep from an earlier pilot of this project (GPT-2 small, same data, seed 0, complete runs of "
+            "only 6.5M tokens = 400 steps at 16K tokens/step, 20-step warmup; final validation loss was still ~6.3-6.9, i.e. very "
+            "early training). Final validation loss by peak LR:\n" + json.dumps(rows) + "\n"
+            "Caveat: this is short-horizon, different-batch evidence from a regime dominated by early-training dynamics; it may "
+            "not reflect the best LR over 300M tokens (in either direction).\n"
+            "(c) Mechanics: warmup (200 steps) has already ended at the first decision point; set_lr changes the peak LR immediately "
+            "(the constant phase then runs at the new value, and any planned decay starts from it). start_decay's min_lr_ratio may be "
+            "set to 0. A branch_probe can compare candidate peak LRs (e.g. {} control vs {\"peak_lr\": x}) on the same upcoming data, "
+            "at the token cost stated in the EVIDENCE TOOLS section; remember short probes measure only the next few hundred steps."
+        )
+
     def _prompt(self, rep, tool_results=None):
-        n_dec = int(round(1 / self.cadence)) - 1
         parts = [
             "You are the optimization controller for a running GPT-style language-model pretraining job. You make the in-training "
             "decisions a careful practitioner would make. Objective: the LOWEST POSSIBLE held-out loss at the END of a fixed token "
             "budget (every token processed counts, including probes and work discarded by rollbacks). You will be called at "
-            f"{n_dec} decision points (every {int(self.cadence*100)}% of the budget).",
+            f"{self._schedule_text()}.",
             "SETUP: model " + ("GPT-2 small (124M, LayerNorm/GELU)" if "gpt2" in rep.get("arch", "gpt2") else "Llama-style 124M (RoPE/RMSNorm/SwiGLU/QK-norm)") +
             ", FineWeb, context 1024, 32 seqs x 1024 tokens per step, AdamW(beta1=0.9), bf16. Budget = 9156 steps worth of tokens (300M). "
             "Warmup is 200 steps. The schedule is warmup -> constant peak LR -> decay (from decay_start, as a fraction of total budget) to "
@@ -140,6 +177,8 @@ class Claude:
         ]
         if self.tools_on and tool_results is None:
             parts.append(TOOLS_DOC)
+        if self.lr_prior_on:
+            parts.append(self._lr_prior_text())
         if self.pilot is not None:
             parts.append("PILOT TABLE (prior evidence, NOT from this run): complete short runs at 25% of this budget (100 steps, different seed), "
                          "warmup 20, WSD with linear decay over the last 40% to 0. Final validation loss by peak LR:\n" + json.dumps(self.pilot))
