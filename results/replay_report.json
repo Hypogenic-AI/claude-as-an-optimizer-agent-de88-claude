@@ -1,0 +1,504 @@
+{
+ "seeds": {
+  "0": {
+   "gpu_iter6": "NVIDIA A100 80GB PCIe",
+   "gpu_replay": "NVIDIA A100 80GB PCIe",
+   "fidelity": [
+    {
+     "decision": 0,
+     "progress": 0.03,
+     "val_iter6": 6.3168,
+     "val_replay": 6.3143,
+     "abs_diff": 0.0025,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 1,
+     "progress": 0.1,
+     "val_iter6": 5.268,
+     "val_replay": 5.2801,
+     "abs_diff": 0.0121,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 2,
+     "progress": 0.2001,
+     "val_iter6": 4.653,
+     "val_replay": 4.654,
+     "abs_diff": 0.001,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 3,
+     "progress": 0.3,
+     "val_iter6": 4.4582,
+     "val_replay": 4.4597,
+     "abs_diff": 0.0015,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 4,
+     "progress": 0.4001,
+     "val_iter6": 4.3383,
+     "val_replay": 4.3433,
+     "abs_diff": 0.005,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 5,
+     "progress": 0.5,
+     "val_iter6": 4.256,
+     "val_replay": 4.2585,
+     "abs_diff": 0.0025,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 6,
+     "progress": 0.6,
+     "val_iter6": 4.1978,
+     "val_replay": 4.2086,
+     "abs_diff": 0.0108,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 7,
+     "progress": 0.7001,
+     "val_iter6": 4.0987,
+     "val_replay": 4.104,
+     "abs_diff": 0.0053,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 8,
+     "progress": 0.8,
+     "val_iter6": 4.0075,
+     "val_replay": 4.0099,
+     "abs_diff": 0.0024,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 9,
+     "progress": 0.9001,
+     "val_iter6": 3.9189,
+     "val_replay": 3.9243,
+     "abs_diff": 0.0054,
+     "tokens_match": true,
+     "ops_match": true
+    }
+   ],
+   "max_abs_val_diff": 0.0121,
+   "val_diff_at_90": 0.0054,
+   "drift_flag_at_90": true,
+   "max_abs_train_loss_diff": 0.0684,
+   "mean_abs_train_loss_diff": 0.00625,
+   "replayed": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ],
+   "live": [
+    10
+   ],
+   "end_decision": {
+    "progress": 1.0,
+    "tokens_seen": 300023808,
+    "action": "set_final_weights",
+    "ops": {
+     "ops": [
+      {
+       "op": "set_final_weights",
+       "mode": "ema",
+       "beta": 0.99
+      }
+     ]
+    },
+    "final_mode_after": {
+     "mode": "ema",
+     "k": 2,
+     "beta": 0.99
+    },
+    "ignored_ops": [],
+    "evidence_decision_split": {
+     "last": 3.8518,
+     "ema_by_beta": {
+      "0.98": 3.8512,
+      "0.99": 3.8497,
+      "0.995": 3.8553
+     },
+     "avg_prev_1": 3.8649,
+     "avg_prev_2": 3.872
+    },
+    "rationale": "EMA 0.99 has the lowest measured validation loss of all the candidates, and choosing it costs no training tokens."
+   },
+   "candidates_vb_final": {
+    "last": 3.87293,
+    "ema_0.98": 3.87197,
+    "ema_0.99": 3.87057,
+    "ema_0.995": 3.87627,
+    "avg_prev_1": 3.88577,
+    "avg_prev_2": 3.89313
+   },
+   "val_final_iter6": 3.8684,
+   "val_final_replay": 3.87057,
+   "val_final_delta": 0.00217,
+   "val_last_iter6": 3.86921,
+   "val_last_replay": 3.87293
+  },
+  "1": {
+   "gpu_iter6": "NVIDIA H200",
+   "gpu_replay": "NVIDIA H200",
+   "fidelity": [
+    {
+     "decision": 0,
+     "progress": 0.03,
+     "val_iter6": 6.3203,
+     "val_replay": 6.315,
+     "abs_diff": 0.0053,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 1,
+     "progress": 0.1,
+     "val_iter6": 5.2923,
+     "val_replay": 5.281,
+     "abs_diff": 0.0113,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 2,
+     "progress": 0.2001,
+     "val_iter6": 4.6531,
+     "val_replay": 4.658,
+     "abs_diff": 0.0049,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 3,
+     "progress": 0.3,
+     "val_iter6": 4.4582,
+     "val_replay": 4.4601,
+     "abs_diff": 0.0019,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 4,
+     "progress": 0.4001,
+     "val_iter6": 4.3445,
+     "val_replay": 4.3457,
+     "abs_diff": 0.0012,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 5,
+     "progress": 0.5,
+     "val_iter6": 4.2606,
+     "val_replay": 4.2638,
+     "abs_diff": 0.0032,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 6,
+     "progress": 0.6,
+     "val_iter6": 4.2041,
+     "val_replay": 4.204,
+     "abs_diff": 0.0001,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 7,
+     "progress": 0.7001,
+     "val_iter6": 4.1269,
+     "val_replay": 4.1292,
+     "abs_diff": 0.0023,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 8,
+     "progress": 0.8,
+     "val_iter6": 4.0278,
+     "val_replay": 4.0268,
+     "abs_diff": 0.001,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 9,
+     "progress": 0.9001,
+     "val_iter6": 3.9311,
+     "val_replay": 3.9289,
+     "abs_diff": 0.0022,
+     "tokens_match": true,
+     "ops_match": true
+    }
+   ],
+   "max_abs_val_diff": 0.0113,
+   "val_diff_at_90": 0.0022,
+   "drift_flag_at_90": false,
+   "max_abs_train_loss_diff": 0.0713,
+   "mean_abs_train_loss_diff": 0.00523,
+   "replayed": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ],
+   "live": [
+    10
+   ],
+   "end_decision": {
+    "progress": 1.0,
+    "tokens_seen": 300023808,
+    "action": "set_final_weights",
+    "ops": {
+     "ops": [
+      {
+       "op": "set_final_weights",
+       "mode": "ema",
+       "beta": 0.99
+      }
+     ]
+    },
+    "final_mode_after": {
+     "mode": "ema",
+     "k": 2,
+     "beta": 0.99
+    },
+    "ignored_ops": [],
+    "evidence_decision_split": {
+     "last": 3.8491,
+     "ema_by_beta": {
+      "0.98": 3.8478,
+      "0.99": 3.8464,
+      "0.995": 3.853
+     },
+     "avg_prev_1": 3.8636,
+     "avg_prev_2": 3.8721
+    },
+    "rationale": "Choose the lowest measured validation loss among the candidate final weights, the beta 0.99 EMA at 3.8464. The margin over the other EMAs and the last weights is small, and it was selected on the decision validation split, so the held-out gain may be smaller."
+   },
+   "candidates_vb_final": {
+    "last": 3.87022,
+    "ema_0.98": 3.86897,
+    "ema_0.99": 3.86754,
+    "ema_0.995": 3.87413,
+    "avg_prev_1": 3.88435,
+    "avg_prev_2": 3.89354
+   },
+   "val_final_iter6": 3.87076,
+   "val_final_replay": 3.86754,
+   "val_final_delta": -0.00322,
+   "val_last_iter6": 3.87186,
+   "val_last_replay": 3.87022
+  },
+  "2": {
+   "gpu_iter6": "NVIDIA H200",
+   "gpu_replay": "NVIDIA H200",
+   "fidelity": [
+    {
+     "decision": 0,
+     "progress": 0.03,
+     "val_iter6": 6.3359,
+     "val_replay": 6.3305,
+     "abs_diff": 0.0054,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 1,
+     "progress": 0.1,
+     "val_iter6": 5.265,
+     "val_replay": 5.2834,
+     "abs_diff": 0.0184,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 2,
+     "progress": 0.2001,
+     "val_iter6": 4.6547,
+     "val_replay": 4.6572,
+     "abs_diff": 0.0025,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 3,
+     "progress": 0.3,
+     "val_iter6": 4.4496,
+     "val_replay": 4.4512,
+     "abs_diff": 0.0016,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 4,
+     "progress": 0.4001,
+     "val_iter6": 4.3362,
+     "val_replay": 4.3314,
+     "abs_diff": 0.0048,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 5,
+     "progress": 0.5,
+     "val_iter6": 4.2689,
+     "val_replay": 4.2617,
+     "abs_diff": 0.0072,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 6,
+     "progress": 0.6,
+     "val_iter6": 4.2011,
+     "val_replay": 4.1973,
+     "abs_diff": 0.0038,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 7,
+     "progress": 0.7001,
+     "val_iter6": 4.1039,
+     "val_replay": 4.0971,
+     "abs_diff": 0.0068,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 8,
+     "progress": 0.8,
+     "val_iter6": 4.0081,
+     "val_replay": 4.0071,
+     "abs_diff": 0.001,
+     "tokens_match": true,
+     "ops_match": true
+    },
+    {
+     "decision": 9,
+     "progress": 0.9001,
+     "val_iter6": 3.92,
+     "val_replay": 3.9169,
+     "abs_diff": 0.0031,
+     "tokens_match": true,
+     "ops_match": true
+    }
+   ],
+   "max_abs_val_diff": 0.0184,
+   "val_diff_at_90": 0.0031,
+   "drift_flag_at_90": true,
+   "max_abs_train_loss_diff": 0.0619,
+   "mean_abs_train_loss_diff": 0.00598,
+   "replayed": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9
+   ],
+   "live": [
+    10
+   ],
+   "end_decision": {
+    "progress": 1.0,
+    "tokens_seen": 300023808,
+    "action": "set_final_weights",
+    "ops": {
+     "ops": [
+      {
+       "op": "set_final_weights",
+       "mode": "ema",
+       "beta": 0.99
+      }
+     ]
+    },
+    "final_mode_after": {
+     "mode": "ema",
+     "k": 2,
+     "beta": 0.99
+    },
+    "ignored_ops": [],
+    "evidence_decision_split": {
+     "last": 3.8457,
+     "ema_by_beta": {
+      "0.98": 3.8451,
+      "0.99": 3.8439,
+      "0.995": 3.8495
+     },
+     "avg_prev_1": 3.8585,
+     "avg_prev_2": 3.8662
+    },
+    "rationale": "The 0.99 EMA has the lowest measured val loss of all the candidate weights. Light averaging late in the decay reduces noise without lagging much, and choosing it costs no tokens."
+   },
+   "candidates_vb_final": {
+    "last": 3.86639,
+    "ema_0.98": 3.86545,
+    "ema_0.99": 3.86405,
+    "ema_0.995": 3.86932,
+    "avg_prev_1": 3.8788,
+    "avg_prev_2": 3.88648
+   },
+   "val_final_iter6": 3.87081,
+   "val_final_replay": 3.86405,
+   "val_final_delta": -0.00676,
+   "val_last_iter6": 3.87161,
+   "val_last_replay": 3.86639
+  }
+ },
+ "validation": {
+  "gain_vs_static_iter6": 0.013986666666666517,
+  "gain_vs_static_replay": 0.016589999999999883,
+  "per_seed_replay": [
+   0.008760000000000101,
+   0.01562999999999981,
+   0.025379999999999736
+  ],
+  "per_seed_iter6": [
+   0.010930000000000106,
+   0.012409999999999588,
+   0.01861999999999986
+  ],
+  "gain_vs_frozen_replay": 0.03938333333333318,
+  "gain_vs_frozen_iter6": 0.03677999999999981,
+  "seeds_better_than_iter6": 2,
+  "nondefault": "9/33"
+ },
+ "accept": true,
+ "rule": "keep iff val gain vs static > +0.0140 AND >=2/3 seeds lower vb_final val than iter 6 AND nondefault >= 9/33"
+}

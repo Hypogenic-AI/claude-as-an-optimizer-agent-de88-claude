@@ -11,77 +11,141 @@ You are working on an existing research project. The user has provided feedback 
 Experiment-stage modification only.
 
 ## Previous attempts from this node
-There are no earlier attempts from parent node `83c8234` (iteration 5). That node is the current accepted state, and every public property is satisfied:
-- gain_over_best_static = 0.0135 (per seed 0.0150 / 0.0109 / 0.0146)
-- gain_over_frozen = 0.0356
-- agent_nondefault_action_fraction = 0.273 (9/33)
-- compute_budget_ratio = 1.0
-- min_token_budget = 300,023,808
+The parent is iteration 6 (Slurm array 2343684). Scored state:
+- gain_over_best_static 0.0159 (per seed 0.0139 / 0.0140 / 0.0199)
+- gain_over_frozen 0.0380
+- agent_nondefault_action_fraction 0.273 (9/33)
+- compute_budget_ratio 1.0
+- min_token_budget 300,023,808
 
-How the agent behaves now, from `results/decisions/claude_agent_*`:
-- Every seed sets the peak LR to 1.1e-3 at the 3% decision. The rationales call it "the low end of common small-batch practice" and say the agent will "revisit at 10%".
-- At 10% through 30% the agent never revisits the LR, because it judges probes too costly and too biased over short horizons.
-- It schedules a linear decay starting at 60–65%, and picks EMA weights at 97%.
-- It uses no budgeted tool.
+On every seed the iteration-6 agent did the same three things:
+- 3%: `set_lr` 1.2e-3.
+- 40%: `start_decay` at 60–65% (linear, floor 0.02).
+- 97%: `set_final_weights` EMA (β = 0.98).
+
+Both earlier attempts from this node were rejected because scored metrics did not change: the scorer restored the iteration-6 artifacts and scored them byte-identically.
+
+- **attempt_1 (`--decay_prior`, rejected).**
+  - The prompt got a block of literature evidence on the cooldown.
+  - All seeds set the floor to 0, and none chose a sqrt shape.
+  - Seed 0 committed to a 35% cosine decay at the 10% decision.
+  - Validation mean vs static was +0.0108, below the +0.0140 bar.
+  - Lesson (T12): prompt evidence about trajectory knobs adds variance between seeds.
+- **attempt_2 (`--final_at_end` + `--ema_extra_betas 0.99,0.995`, rejected).**
+  - The mechanism worked. Every seed picked EMA β = 0.99, which was the best candidate on both the decision split and `vb_final`.
+  - Within each run, it was −0.0013 vs EMA-0.98 and about −0.002 vs the last weights.
+  - Validation mean vs static was still only +0.0094, because the full live rerun resampled the trajectories.
+  - Seed 2 issued exactly iteration 6's ops but ended 0.0087 worse, running on an A100 instead of iteration 6's H200.
+  - Lesson (T14): run-to-run noise (about 0.01) swamps a gain of about 0.001–0.002. Replay the logged iteration-6 decisions and change only the finalization.
 
 ## Proposed modification
-**Fix the update-to-weight-ratio signal in the agent's state report, which is always zero. This gives the agent free, in-run LR-scale evidence at every decision.**
+**Replay iteration 6's trajectory decisions exactly, and make only the finalization decision live, at the true end of the budget.**
 
-The bug, verified in `src/harness.py`:
-- In the decision loop (around lines 405–409), `tr.snapshot(di)` runs *before* `rep = tr.report(last_dec_step)`.
-- `Trainer.report()` (around lines 297–305) computes `update_to_weight_ratio_since_last_decision` against `self.snapshots[-1]`. That is the snapshot just taken, so it equals the current weights and every ratio is 0.0.
-- Seed 2 of iteration 5 noticed this: "The reported update-to-weight ratios of 0.0 look like rounding or a logging artefact" (decision 3).
+The code from attempt_2 (`--final_at_end`, `--ema_extra_betas`, the `beta` support in `set_final_weights`/`final_state`, and the avg-exclusion fix) was not kept on this branch. Re-implement it as described in attempt_2 / T13, then add a replay flag. Only the primary `claude_agent` is affected.
 
-So the one information channel that bears directly on whether 1.1e-3 is too low or too high has carried nothing in every iteration.
+1. **Re-add the end-of-budget finalization (flag-gated, default off, other arms byte-identical).**
+   - `--ema_extra_betas 0.99,0.995`: extra fp32 EMAs updated every 5 steps next to the existing β = 0.98 EMA. The existing EMA must stay exactly unchanged.
+   - `set_final_weights` accepts `{"mode":"ema","beta":b}`. A missing `beta` means 0.98.
+   - `--final_at_end` with `--extra_decision_fracs 0.03,1.0`. The last decision fires after the final step, at exactly 300,023,808 tokens (add a post-loop guard if needed). At that decision only `set_final_weights` ops take effect.
+   - `--final_review` evidence at that decision, all on `tr.vb`:
+     - the last weights;
+     - EMA 0.98 / 0.99 / 0.995;
+     - `avg_prev_{1,2}`, excluding the just-taken end snapshot. `final_state` must use the same exclusion, so the evidence equals the scored weights.
+   - The controller's `_final_review_text`, under `--final_at_end` only, must say three things:
+     - the budget is exhausted;
+     - the evaluated weights are the candidate final weights;
+     - only `set_final_weights` matters.
 
-Changes (agent-only, gated by a flag so archived and non-agent runs stay reproducible):
-1. **Harness flag `--uw_fix` (default off, so old behaviour is byte-identical).** When it is on, `report()` measures the ratio against the *previous* decision's snapshot (`self.snapshots[-2]`; if there is only one snapshot, use the initial weights saved at step 0 or omit the field). For each of the 5 tensors it reports:
-   - the total relative change ‖ΔW‖/‖W‖ over the segment;
-   - the number of main steps in the segment;
-   - the per-step RMS-normalised ratio (total / sqrt(steps) and total / steps, clearly labelled);
-   - the mean applied LR over the segment.
+     With the flag off, the prompt must render byte-identically.
+   - Store `beta` in the checkpoint `final_mode` and in the run JSON.
 
-   Rounding stays at 3 significant figures. Nothing is hard-coded about which value is "good".
-2. **Prompt (`src/controllers.py`, only when the flag is on).** Add one neutral line to the field documentation: this is the relative weight change since the previous decision, measured on the main trajectory. It may be compared across tensors and decisions as a gauge of effective step size. It is also comparable to the per-step update/weight ratios around 1e-3 that are commonly cited for AdamW pretraining, but it is a heuristic and not a target. Leave the `--lr_prior` block, `--probe_min_frac 0.08`, `--extra_decision_fracs 0.03,0.97`, `--final_review`, the action space, the model (`claude-sonnet-5-5`) and the budget unchanged. Add no static, test or scorer number.
-3. **Rerun only the 3 primary `claude_agent` seeds (0, 1, 2)** at the same 300,023,808-token budget, with all current flags plus `--uw_fix`.
-   - Before rerunning, archive the current agent artifacts (runs, decisions, agent_raw, ckpt, analysis/final_runs) to `results/archive_iter5_agent/`. The harness deletes decision logs at start.
-   - md5-check the non-agent checkpoints before and after.
-   - The pre-declared primary is seeds 0–2 of this run. Do not mix or select seeds.
+2. **New `--replay_decisions <dir>` (controller, default off).**
+   - For each decision index other than the last, the `Claude` controller does not call the CLI. Instead it returns the parsed response logged for the same decision index in iteration 6: ops, tools (all empty in iteration 6), hypothesis and rationale.
+   - The source is `results/archive_iter6_agent/{decisions,agent_raw}/claude_agent_gpt2_small_s<seed>.jsonl`.
+   - The replayed decisions are those at 3%, 10%, …, 90%, i.e. indices 0–9. Iteration 6's 97% decision, index 10, is **not** replayed. It is replaced by the live end-of-budget decision at 1.0, which is still index 10, so there are 11 decisions per seed.
+   - That last decision is a real `claude -p` call (`claude-sonnet-5-5`) that sees the memory and history as usual. The memory should hold the replayed hypotheses and tool results, exactly as the live agent would have them.
+   - Each replayed decision line keeps the original iteration-6 `agent_backend` (`"claude_cli"`), `model`, `agent_tokens`, `wall_clock_s` and `rationale`. These decisions really were returned by the Claude CLI in job 2343684.
+   - Each replayed line also adds `replayed: true`, `replay_source: "<path>#decision_index"` and `replay_job: 2343684`. The live line gets `replayed: false`.
+   - Report this provenance openly in REPORT.md.
+   - The run fails hard if the iteration-6 log for an index is missing or cannot be parsed. It must never fall back silently to a live call or to "continue".
 
-Execution: use `.claude/skills/dsi-slurm-native/`. Read `.claude/skills/dsi-slurm-native/SKILL.md` and follow it.
-- Submit a 3-task array with `sbatch` from the workspace, reusing `scripts/run_agent_rerun.sbatch` with the new flag.
-- Slurm logs and `job.json` go under `dsi-slurm-artifacts/<JOB_ID>/`.
-- Run no training, smoke test or evaluation on the login node. A quick CPU/GPU sanity check of the new `report()` output, if wanted, must also run inside a Slurm job.
-- Before submitting, check that `.pyhdr/` exists (whiteboard T6). Recreate it only with the download-only `uv python install` command if it is missing.
-- One wave takes about 40–50 min.
+3. **Match the hardware to cut numerical drift.** Iteration 6 ran s0 on an A100-80GB PCIe (j004-ds/j005-ds class) and s1/s2 on an H200 (o001).
+   - Submit s0 pinned to the same A100 node class, and s1/s2 pinned to the H200 node. Use `--nodelist`/`--constraint` per task, or separate sbatch submissions.
+   - Confirm the original nodes from the iteration-6 `job.json` / Slurm logs, wherever they are stored (`dsi-slurm-artifacts/2343684/` or `logs/dsi-slurm-artifacts/`).
+   - Keep the dtype, compile and TF32 settings identical to iteration 6.
+   - If the H200 is unavailable within the session, wait or queue for it. Do not substitute an A100 for s1/s2; report that as a blocker instead.
 
-Then rebuild `results/final_runs.json` and `results/analysis.json` with `src/build_manifest.py`, and update REPORT.md and planning.md with an "Iteration 6" note. Report the actual ratios the agent saw and whether it changed the LR at 3%, 10% or 20%.
+4. **DSI Slurm only.**
+   - Read `.claude/skills/dsi-slurm-native/SKILL.md` first and follow it.
+   - Use `scripts/run_agent_rerun.sbatch`, and add a new run list `scripts/runs_agent_replay.txt`:
+     - keep iteration 6's flags: `--lr_prior --probe_min_frac 0.08 --uw_fix --final_review`, the same `--recipe`, and cadence 0.1;
+     - add `--extra_decision_fracs 0.03,1.0 --final_at_end --ema_extra_betas 0.99,0.995 --replay_decisions results/archive_iter6_agent`.
+   - Slurm logs and `job.json` go to `dsi-slurm-artifacts/<JOB_ID>/`.
+   - Do nothing compute-bearing on the login node. Text-only prompt rendering is fine, and recreating `.pyhdr/` per T6 is fine.
+   - An optional short smoke job (e.g. `scripts/smoke_final_at_end.sbatch` with replay) must also run through Slurm.
+   - **Before submitting:**
+     - Complete `results/archive_iter6_agent/`. It currently holds only `ckpt/`. Copy in iteration 6's `decisions/`, `agent_raw/`, `runs/`, `analysis.json`, `final_runs.json` and md5 lists. The harness deletes the decision logs at start (T2), and the replay reads from this archive.
+     - Record md5 sums of all non-agent checkpoints before and after the run.
 
-**Acceptance rule (pre-declared).** Keep the iteration-6 agent only if the validation paired mean vs static stays ≥ the iteration-5 value of +0.0116. Otherwise restore the iteration-5 artifacts from the archive, and record the negative result in REPORT.md.
+5. **Fidelity check plus pre-declared acceptance rule.** After the jobs finish, rebuild with `src/build_manifest.py`, inside Slurm if it evaluates anything.
+   - **Fidelity.** For each seed, compare the val loss at each replayed decision with the iteration-6 decision log. Report the maximum absolute difference. A difference above 0.003 at the 90% decision counts as drift, and you must report it.
+   - **Keep** the replay agent only if all of these hold:
+     - the validation paired mean vs static is above +0.0140 (iteration 6's value);
+     - at least 2 of 3 seeds have a lower `vb_final` val loss than the same seed in iteration 6;
+     - the non-default fraction is ≥ 9/33.
+   - **Otherwise** restore the iteration-6 artifacts exactly from the archive, verify the md5 sums, and record the negative result.
+   - Do not mix or select seeds.
+   - Log per seed: val(last), val(EMA 0.98/0.99/0.995), val(avg_prev_k), the chosen mode, and the fidelity diffs.
 
 ## Keep fixed
 - Do not rerun resource finding.
 - Do not modify scoring/interface.md.
 - Do not read or modify hidden scoring files.
 - Keep the research question fixed.
-- Keep all non-agent arms (frozen, static `adamw_wsd_lr1.5e-3`, rule, random, claude_c05) and their checkpoints untouched (md5-verified).
-- Keep the budget (300,023,808 tokens), model, data, decision schedule, LR prior block, probe gating and action space unchanged.
+- Leave the frozen, static, rule, random and claude_c05 runs and checkpoints untouched (md5-verified).
+- Keep unchanged:
+  - the token budget (300,023,808);
+  - the model size;
+  - the checkpoint format;
+  - `src/lm_eval_api.py`;
+  - the agent model (`claude-sonnet-5-5`);
+  - the action space.
+- Hard-code no action in the live decision. Put no static, test, scorer or earlier-iteration loss number in the prompt.
 
 ## Expected artifacts to update
-- `src/harness.py`: the `--uw_fix` flag and the corrected `report()` reference snapshot plus segment fields.
-- `src/controllers.py`: the flag-gated one-line field description.
-- `scripts/run_agent_rerun.sbatch` and `scripts/runs_agent_rerun.txt`: add `--uw_fix`.
-- `results/ckpt/claude_agent_gpt2_small_s{0,1,2}.pt`, `results/runs/claude_agent_*`, `results/decisions/claude_agent_*`, `results/agent_raw/claude_agent_*`.
-- `results/final_runs.json`, `results/analysis.json`, and `results/archive_iter5_agent/` with md5 before/after files.
+- `src/harness.py`:
+  - `--ema_extra_betas` and `--final_at_end`;
+  - the extra EMAs;
+  - `beta` support in `apply_ops` and `final_state`;
+  - the avg-exclusion fix;
+  - the end-of-budget `final_review` evidence;
+  - the post-loop decision guard;
+  - the replay provenance fields in decision lines.
+- `src/controllers.py`:
+  - `--replay_decisions` (load and parse the iteration-6 responses, with a hard failure on any mismatch);
+  - the flag-gated finalization text;
+  - the doc line for `set_final_weights` `beta`.
+- `scripts/runs_agent_replay.txt` (new) and `scripts/run_agent_rerun.sbatch` (or a sibling that pins the node per task).
+- `results/archive_iter6_agent/`, completed with decisions, agent_raw, runs, analysis, manifest and md5 lists.
+- `results/ckpt/claude_agent_gpt2_small_s{0,1,2}.pt`, `results/decisions/claude_agent_*`, `results/runs/claude_agent_*`, `results/agent_raw/claude_agent_*`, `results/final_runs.json` and `results/analysis.json`. Restore all of these from the archive if the run is rejected.
 - `dsi-slurm-artifacts/<JOB_ID>/`.
-- `REPORT.md`, `planning.md`, and `figures/` if the plots are regenerated.
+- `planning.md`: an iteration-8 design note.
+- `REPORT.md`: a new section covering:
+  - the replay provenance, stated openly;
+  - the fidelity table;
+  - the per-seed end-of-budget evidence and chosen mode;
+  - the validation stats;
+  - the accept/reject outcome.
 
 ## Success expectation
-- **gain_over_best_static** (now 0.0135) is the main target. With a real effective-step-size signal, the agent has evidence of its own to revisit the conservative 1.1e-3 at 3%, 10% or 20%. The static arm at 1.5e-3 is slightly worse than the agent despite a higher LR, so the payoff probably comes from LR together with the agent's longer decay. The aim is a mean ≥ 0.0135 with all 3 seeds positive.
-- **gain_over_frozen** (now 0.0356) should stay above 0.03.
-- **agent_nondefault_action_fraction** (now 0.273) is expected to stay the same or rise, if the signal leads to a second LR adjustment.
-- **compute_budget_ratio** should stay at 1.0, and **min_token_budget** at 300,023,808. The fix costs no training tokens.
-- If the agent's LR stays at 1.1e-3 and the losses match iteration 5, the change still fixes a real information bug and documents that the agent's caution does not come from missing evidence. The acceptance rule then prevents any regression of the scored state.
+- **gain_over_best_static (main target, 0.0159).**
+  - Replaying iteration 6's logged ops on matched hardware should reproduce iteration 6's trajectory far more closely than a live rerun. A live rerun drifts by about 0.01; with replay, the remaining difference should be dominated by the finalization.
+  - Attempt_2 measured, within run, that EMA-0.99 chosen at the true end beats EMA-0.98 judged at 97% by about 0.0013 nats, and beats the last weights by about 0.002.
+  - Expected: about +0.001 to +0.002 per seed, giving gain_over_best_static of roughly 0.017.
+- **gain_over_frozen (0.0380).** Should rise by the same amount (to roughly 0.039), since the frozen arm is unchanged.
+- **agent_nondefault_action_fraction (0.273).** Should stay at 9/33: the replayed `set_lr` and `start_decay`, plus a live `set_final_weights` at the end decision. Continuing at the end with the default EMA-0.98 would lower it to 8/33 (0.24), which is still above 0.2.
+- **compute_budget_ratio (1.0) and min_token_budget (300,023,808).** Unchanged: the extra EMAs and evals are forward-only, and the replay adds no probes.
+- **Risk.** Residual nondeterminism from `torch.compile` and the GPU can still shift the trajectory by a few thousandths of a nat. The fidelity check makes this visible, and the pre-declared rule restores iteration 6 if the result does not improve.
 
 
 
@@ -208,6 +272,26 @@ Iter-5 (job 2343620): --probe_min_frac 0.08 hides branch_probe at the 3% decisio
 _by comment_handler@a712f20_
 
 Iter-5 result (job 2343620, probe disabled at 3%): all 3 seeds set 1.1e-3 at 3%, chose continue at 10% without probing (the probe is judged too costly and short-horizon), moved decay to 60-65% at 40-50%, and chose EMA at 97% (9/33 non-default). Val vs static was +0.0115/+0.0085/+0.0147, mean +0.0116 (it was +0.0061). The agent now uses no budgeted tool at all, so the remaining headroom is probably a higher LR (1.5e-3+) or decay length, not probes.
+
+### T10 - insight [src/controllers.py, src/harness.py]
+_by comment_handler@83c8234_
+
+Iter-6 (job 2343684): --uw_fix makes update_to_weight_ratio real (it was always 0 because snapshot() ran before report()). The agent cites per-step ratios ~1e-3 at 10% and ~4e-4-7e-4 at 30-50%, and reads them as 'LR not too high'; it never revisits the LR after 3% (now 1.2e-3). Val vs static mean +0.0140 (+0.0109/+0.0124/+0.0186). Exact ratios are logged as uw_report in the decision log only from after this run.
+
+### T12 - insight [src/controllers.py]
+_by comment_handler@4b309fb_
+
+Iter-7 result (job 2343721, REJECTED, iter-6 restored): with the cooldown prior block all 3 seeds set floor 0 but none chose sqrt; s0 locked a 35% cosine decay at 10% (val +0.013 worse), two seeds dropped EMA at 97%. Val vs static mean +0.0108 (<+0.0140). Floor-0 with the same 60% linear decay gave only -0.003/-0.0003 per seed. Prompt evidence on the decay adds variance; prefer more direct levers.
+
+### T13 - design [src/controllers.py, src/harness.py]
+_by comment_handler@4b309fb_
+
+Iter-7b (array 2344014): --final_at_end + --extra_decision_fracs 0.03,1.0 runs the finalization decision AFTER the last step (p=1.0 exactly at 300,023,808 tokens; post-loop guard otherwise); only set_final_weights ops are applied there. --ema_extra_betas 0.99,0.995 adds EMAs selectable via set_final_weights beta. final_state avg_last_k excludes the end snapshot so evidence==scored weights. Smoke: scripts/smoke_final_at_end.sbatch (400 steps, NO_COMPILE, ~2.5 min).
+
+### T14 - insight [src/harness.py]
+_by comment_handler@4b309fb_
+
+Iter-7b result (array 2344014, REJECTED, iter-6 restored): end-of-budget finalization works. All 3 seeds picked EMA beta 0.99, the best candidate on BOTH the decision split and vb_final: -0.0013 vs EMA-0.98 and -0.002 vs last within each run. Val vs static mean was still +0.0094 (<+0.0140) because the rerun resampled the trajectories, and seed 2 repeated iter-6's ops exactly yet ended 0.0087 worse (A100 vs H200 numerics). Run-to-run noise is ~0.01. A full agent rerun cannot show a ~0.001 gain against an earlier draw; consider replaying the logged iter-6 decisions with only the finalization changed.
 
 --- END UNTRUSTED TIPS ---------------------------------------
 

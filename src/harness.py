@@ -112,6 +112,9 @@ class Trainer:
         self.evals = []        # (tokens_total, step, val)
         self.ema = None
         self.ema_beta = 0.98   # applied every 5 steps (~250-step horizon)
+        self.ema_extra_betas = []  # --ema_extra_betas: additional EMAs (same every-5-steps update); default none
+        self.ema_extra = {}        # beta -> list of fp32 parameter copies (None until the first update)
+        self.final_at_end = False  # --final_at_end: the finalization decision runs after the last training step
         self.final_mode = {"mode": "last"}
         self.snapshots = []    # list of dicts: decision index, step, model (cpu), opt (cpu), rec
         self.probe_streams = 0
@@ -167,6 +170,24 @@ class Trainer:
             else:
                 for e, p_ in zip(self.ema, self.model.parameters()):
                     e.lerp_(p_.detach(), 1 - self.ema_beta)
+            for b in self.ema_extra_betas:  # flag-gated extra EMAs; the beta=0.98 EMA above is unchanged
+                if self.ema_extra.get(b) is None:
+                    self.ema_extra[b] = [p_.detach().clone() for p_ in self.model.parameters()]
+                else:
+                    for e, p_ in zip(self.ema_extra[b], self.model.parameters()):
+                        e.lerp_(p_.detach(), 1 - b)
+
+    def ema_params(self, beta=None):
+        """EMA parameter list for `beta` (None / 0.98 = the default EMA; otherwise one of --ema_extra_betas)."""
+        if beta is None or abs(float(beta) - self.ema_beta) < 1e-9:
+            return self.ema
+        for b in self.ema_extra_betas:
+            if abs(float(beta) - b) < 1e-9:
+                return self.ema_extra.get(b)
+        return None
+
+    def available_betas(self):
+        return [self.ema_beta] + list(self.ema_extra_betas)
 
     def can_step(self):
         return self.tokens_total + TOK_PER_STEP * self.accum() <= BUDGET
@@ -196,8 +217,11 @@ class Trainer:
         del m
         return v
 
-    def avg_state(self, k):
-        snaps = self.snapshots[-k:]
+    def avg_state(self, k, exclude_current_snapshot=False):
+        pool = self.snapshots
+        if exclude_current_snapshot and pool and pool[-1]["step"] == self.step and pool[-1]["tokens_total"] == self.tokens_total:
+            pool = pool[:-1]  # --final_at_end: the snapshot taken at the end-of-budget decision equals the current weights
+        snaps = pool[-k:] if k > 0 else []
         cur = self.model.state_dict()
         out = {}
         for name, v in cur.items():
@@ -238,6 +262,12 @@ class Trainer:
         ema = self.tool_ema_eval()
         if ema is not None:
             tools.append("ema_eval")
+        by_beta = None
+        if self.ema_extra_betas:  # flag-gated: one entry per available EMA (same decision split tr.vb)
+            by_beta = {}
+            for b in self.available_betas():
+                e = self.ema_params(b)
+                by_beta[f"{b:g}"] = None if e is None else round(self.eval_weights(params=e), 4)
         avg = {}
         for k in (1, 2):
             r = self.eval_avg_prev(k)
@@ -254,6 +284,9 @@ class Trainer:
                   val_current_weights=round(v_cur, 4), val_ema_weights=ema,
                   snapshot_decisions=[dict(decision=s["decision"], progress=round(s["tokens_total"] / BUDGET, 4), val=s["val"]) for s in self.snapshots[:-1][-2:]],
                   **avg)
+        if by_beta is not None:
+            ev["val_ema_weights_by_beta"] = by_beta
+            ev["ema_horizon_steps_by_beta"] = {f"{b:g}": int(round(5 / (1 - b))) for b in self.available_betas()}
         return ev, tools
 
     def tool_branch_probe(self, configs, steps):
@@ -288,6 +321,8 @@ class Trainer:
         self.opt.load_state_dict(s["opt"])
         self.step = s["step"]  # data index rewinds; tokens_total does NOT (discarded work still counts)
         self.ema = None
+        for b in self.ema_extra_betas:
+            self.ema_extra[b] = None
         return True
 
     UW_NAMES = ["wte.weight", "blocks.0.attn.qkv.weight", "blocks.5.mlp.{}.weight", "blocks.11.attn.proj.weight", "lm_head.weight"]
@@ -357,15 +392,40 @@ class Trainer:
 
     def final_state(self):
         m = self.final_mode.get("mode", "last")
-        if m == "ema" and self.ema is not None:
+        ema = self.ema_params(self.final_mode.get("beta")) if m == "ema" else None
+        if m == "ema" and ema is not None:
             mm = copy.deepcopy(self.model)
             with torch.no_grad():
-                for q, e in zip(mm.parameters(), self.ema):
+                for q, e in zip(mm.parameters(), ema):
                     q.copy_(e)
             return mm.state_dict()
         if m == "avg_last_k" and self.snapshots:
-            return self.avg_state(int(self.final_mode.get("k", 2)))
+            # --final_at_end: exclude the snapshot taken at the end-of-budget decision so the scored weights equal the
+            # avg_current_with_prev_k_snapshots evidence shown at that decision
+            return self.avg_state(int(self.final_mode.get("k", 2)), exclude_current_snapshot=self.final_at_end)
         return self.model.state_dict()
+
+    def final_candidates(self, vb):
+        """--final_at_end attribution only (after the run): val loss of each finalization candidate on split `vb`."""
+        out = dict(last=round(self.eval_weights_on(vb), 5))
+        for b in self.available_betas():
+            e = self.ema_params(b)
+            out[f"ema_{b:g}"] = None if e is None else round(self.eval_weights_on(vb, params=e), 5)
+        for k in (1, 2):
+            out[f"avg_prev_{k}"] = round(self.eval_weights_on(vb, sd=self.avg_state(k, exclude_current_snapshot=True)), 5)
+        return out
+
+    def eval_weights_on(self, vb, sd=None, params=None):
+        m = copy.deepcopy(self.model)
+        if sd is not None:
+            m.load_state_dict(sd)
+        if params is not None:
+            with torch.no_grad():
+                for q, e in zip(m.parameters(), params):
+                    q.copy_(e)
+        v = evaluate(m, vb)
+        del m
+        return v
 
 
 def _cpu(sd):
@@ -413,6 +473,15 @@ def apply_ops(rec, ops, tr, dry=False):
                 tr.rollback(int(o.get("to_decision", -1)))
             if op == "set_final_weights":
                 tr.final_mode = {"mode": o.get("mode", "last"), "k": int(o.get("k", 2))}
+                if tr.ema_extra_betas and o.get("mode") == "ema" and "beta" in o:  # flag-gated optional EMA choice
+                    try:
+                        b = float(o["beta"])
+                    except (TypeError, ValueError):
+                        b = None
+                    if b is not None and tr.ema_params(b) is not None:
+                        tr.final_mode["beta"] = b
+                    else:
+                        tr.final_mode["beta_rejected"] = o["beta"]  # unknown beta -> default 0.98 EMA
     if not dry:
         for g in tr.opt.param_groups:
             g["betas"] = (0.9, rec.get("beta2", 0.95))
@@ -424,6 +493,8 @@ def run(args, controller):
     tr = Trainer(args.arch, args.seed, rec)
     tr.probe_min_frac = float(getattr(args, "probe_min_frac", 0.0) or 0.0)
     tr.uw_fix = bool(getattr(args, "uw_fix", False)) and controller is not None
+    tr.ema_extra_betas = [float(x) for x in (getattr(args, "ema_extra_betas", "") or "").split(",") if x.strip()]
+    tr.final_at_end = bool(getattr(args, "final_at_end", False)) and controller is not None
     if tr.uw_fix:
         tr.set_uw_ref()
     t0 = time.time()
@@ -435,41 +506,73 @@ def run(args, controller):
         dec_points = sorted(set(round(x, 6) for x in dec_points + extra))
     if controller is not None and hasattr(controller, "set_decision_points"):
         controller.set_decision_points(dec_points)
-    di, last_dec_step, log = 0, 0, []
+    st = dict(di=0, last_dec_step=0)
+    log = []
+
+    def decision():
+        di = st["di"]
+        v = evaluate(tr.model, tr.vb)
+        tr.evals.append((tr.tokens_total, tr.step, v))
+        tr.snapshot(di)
+        rep = tr.report(st["last_dec_step"])
+        td = time.time()
+        pre_tools = []
+        is_final = args.final_review and di == len(dec_points) - 1
+        if is_final:
+            # flag-gated finalization decision: free forward-only evidence, computed before the agent is called
+            rep["final_review"], pre_tools = tr.final_review_evidence(v)
+            if tr.final_at_end:
+                rep["final_review"]["budget_exhausted"] = True
+        out = controller.decide(di, rep, tr)
+        out["tools_used"] = pre_tools + [t for t in out.get("tools_used", []) if t not in pre_tools]
+        ops = out["ops"]
+        ignored = None
+        if tr.final_at_end and is_final:
+            # budget exhausted: only set_final_weights can change the outcome (no rollback / recipe change after training)
+            ignored = [o for o in ops if o.get("op") != "set_final_weights"]
+            ops = [o for o in ops if o.get("op") == "set_final_weights"]
+            from controllers import action_name
+            out["action"] = action_name(ops)
+        tr.rec = apply_ops(tr.rec, ops, tr)
+        if tr.uw_fix:
+            tr.set_uw_ref()
+        entry = dict(decision_index=di, tokens_seen=tr.tokens_total, progress=round(tr.p, 4), val_loss=round(v, 4),
+                     action=out["action"], action_args={"ops": ops} if ops else {}, tools_used=out.get("tools_used", []),
+                     tool_results=out.get("tool_results"), final_review=rep.get("final_review"), agent_backend=controller.backend, model=getattr(controller, "model", None),
+                     agent_tokens=out.get("agent_tokens", 0), wall_clock_s=round(time.time() - td, 1),
+                     rationale=out.get("rationale", ""), hypothesis=out.get("hypothesis", ""), recipe_after=dict(tr.rec))
+        if tr.uw_fix:  # flag-gated: keep the ratios the agent saw (iteration-6 runs, job 2343684, predate this line)
+            entry["uw_report"] = rep.get("update_to_weight_ratio_since_last_decision")
+        rp = out.get("replay")
+        if rp is not None:  # --replay_decisions: the source run's logged CLI decision, re-issued verbatim (no CLI call now)
+            if not getattr(args, "budget_steps", None) and rp["logged_tokens_seen"] != tr.tokens_total:
+                raise RuntimeError(f"replay: decision {di} at tokens_total={tr.tokens_total}, logged {rp['logged_tokens_seen']}")
+            entry.update(agent_backend=rp["agent_backend"], model=rp["model"], wall_clock_s=rp["wall_clock_s"], replayed=True,
+                         replay_source=rp["replay_source"], replay_job=rp["replay_job"],
+                         replay_fidelity=dict(val_loss_source=rp["logged_val_loss"], abs_diff=round(abs(round(v, 4) - rp["logged_val_loss"]), 4)))
+        elif getattr(controller, "replay", None) is not None:
+            entry["replayed"] = False
+        if ignored is not None:
+            entry["ignored_ops_after_budget"] = ignored
+            entry["final_mode_after"] = dict(tr.final_mode)
+        log.append(entry)
+        with open(args.decision_log, "a") as f:
+            f.write(json.dumps(entry) + "\n")
+        print(f"[decision {di}] p={tr.p:.3f} val={v:.4f} action={out['action']} ops={ops} tools={entry['tools_used']}", flush=True)
+        st["di"] = di + 1; st["last_dec_step"] = tr.step
+
     while tr.can_step():
         tr.train_step()
         tr.step += 1
         tr.update_ema()
-        if controller is not None and di < len(dec_points) and tr.p >= dec_points[di] - 1e-9:
-            v = evaluate(tr.model, tr.vb)
-            tr.evals.append((tr.tokens_total, tr.step, v))
-            tr.snapshot(di)
-            rep = tr.report(last_dec_step)
-            td = time.time()
-            pre_tools = []
-            if args.final_review and di == len(dec_points) - 1:
-                # flag-gated finalization decision: free forward-only evidence, computed before the agent is called
-                rep["final_review"], pre_tools = tr.final_review_evidence(v)
-            out = controller.decide(di, rep, tr)
-            out["tools_used"] = pre_tools + [t for t in out.get("tools_used", []) if t not in pre_tools]
-            ops = out["ops"]
-            tr.rec = apply_ops(tr.rec, ops, tr)
-            if tr.uw_fix:
-                tr.set_uw_ref()
-            entry = dict(decision_index=di, tokens_seen=tr.tokens_total, progress=round(tr.p, 4), val_loss=round(v, 4),
-                         action=out["action"], action_args={"ops": ops} if ops else {}, tools_used=out.get("tools_used", []),
-                         tool_results=out.get("tool_results"), final_review=rep.get("final_review"), agent_backend=controller.backend, model=getattr(controller, "model", None),
-                         agent_tokens=out.get("agent_tokens", 0), wall_clock_s=round(time.time() - td, 1),
-                         rationale=out.get("rationale", ""), hypothesis=out.get("hypothesis", ""), recipe_after=dict(tr.rec))
-            if tr.uw_fix:  # flag-gated: keep the ratios the agent saw (iteration-6 runs, job 2343684, predate this line)
-                entry["uw_report"] = rep.get("update_to_weight_ratio_since_last_decision")
-            log.append(entry)
-            with open(args.decision_log, "a") as f:
-                f.write(json.dumps(entry) + "\n")
-            print(f"[decision {di}] p={tr.p:.3f} val={v:.4f} action={out['action']} ops={ops} tools={entry['tools_used']}", flush=True)
-            di += 1; last_dec_step = tr.step
+        if controller is not None and st["di"] < len(dec_points) and tr.p >= dec_points[st["di"]] - 1e-9:
+            decision()
         elif tr.step % 500 == 0:
             print(f"step {tr.step} tok={tr.tokens_total/1e6:.1f}M loss={tr.hist[-1]['loss']:.4f} lr={tr.hist[-1]['lr']:.2e} gn={tr.hist[-1]['gnorm']:.2f} t={time.time()-t0:.0f}s", flush=True)
+    if controller is not None and tr.final_at_end and st["di"] == len(dec_points) - 1:
+        # budget could not be hit exactly (e.g. batch_mult > 1 leaves < one step of tokens): run the end decision now
+        print(f"[final_at_end] post-loop end-of-budget decision at tokens_total={tr.tokens_total}", flush=True)
+        decision()
     sd = tr.final_state()
     m = copy.deepcopy(tr.model); m.load_state_dict(sd)
     vfinal = evaluate(m, tr.vb_final)
@@ -485,6 +588,12 @@ def run(args, controller):
                 agent_tokens_total=sum(e["agent_tokens"] for e in log), gpu=torch.cuda.get_device_name(0),
                 hist=[dict(s=x["step"], t=x["tokens_total"], l=round(x["loss"], 4), lr=x["lr"]) for x in tr.hist[::5]],
                 evals=tr.evals)
+    if getattr(args, "replay_decisions", None) and controller is not None:
+        summ["replay_decisions"] = args.replay_decisions
+        summ["replayed_decisions"] = [e["decision_index"] for e in log if e.get("replayed")]
+    if tr.final_at_end and controller is not None:  # attribution only; computed after the decision, never shown to the agent
+        summ["final_candidates_val_final_split"] = tr.final_candidates(tr.vb_final)
+        summ["final_decision_progress"] = log[-1]["progress"] if log else None
     with open(args.summary, "w") as f:
         json.dump(summ, f)
     print("FINAL", json.dumps({k: summ[k] for k in ["arm", "seed", "val_loss", "tokens_processed_total", "wall_s"]}), flush=True)
@@ -506,6 +615,14 @@ def main():
                     help="branch_probe is refused (no tokens charged) at decisions with progress below this fraction (agent only; 0 = off)")
     ap.add_argument("--uw_fix", action="store_true",
                     help="report update/weight ratios vs the PREVIOUS decision's weights plus segment steps/LR (agent only; default off = legacy all-zero field)")
+    ap.add_argument("--ema_extra_betas", default="",
+                    help="comma-separated extra EMA betas (updated every 5 steps like the 0.98 EMA); selectable via set_final_weights beta (default none)")
+    ap.add_argument("--final_at_end", action="store_true",
+                    help="with --final_review and a 1.0 entry in --extra_decision_fracs: the finalization decision runs after the last training step (agent only)")
+    ap.add_argument("--replay_decisions", default=None,
+                    help="agent only: directory with decisions/ and agent_raw/ logs of an earlier run (plus job.json); every decision "
+                         "except the last re-issues the logged response for the same index instead of calling the CLI (hard failure on mismatch)")
+    ap.add_argument("--replay_arm", default="claude_agent", help="arm name of the replay source logs")
     ap.add_argument("--model", default="claude-sonnet-5-5")
     ap.add_argument("--budget_steps", type=int, default=None)
     ap.add_argument("--out_dir", default="results")

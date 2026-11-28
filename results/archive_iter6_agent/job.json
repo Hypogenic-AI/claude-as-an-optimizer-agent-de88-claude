@@ -1,0 +1,11 @@
+{
+  "job_id": "2343684",
+  "status": "completed",
+  "slurm_state": "COMPLETED",
+  "exit_code": "0:0",
+  "script": "scripts/run_agent_rerun.sbatch",
+  "description": "Iteration 6: rerun 3 primary claude_agent seeds (0-2) at 300,023,808 tokens with --uw_fix (real update/weight ratios in the state report)",
+  "tasks": {"0": {"state": "COMPLETED", "exit_code": "0:0", "elapsed": "00:40:37", "node": "j005-ds", "gpu": "A100 80GB PCIe"}, "1": {"state": "COMPLETED", "exit_code": "0:0", "elapsed": "00:18:56", "node": "o001", "gpu": "H200"}, "2": {"state": "COMPLETED", "exit_code": "0:0", "elapsed": "00:18:56", "node": "o001", "gpu": "H200"}},
+  "submitted_at_utc": "2026-11-28T18:04:43Z",
+  "recorded_at_utc": "2026-11-28T18:46:14Z"
+}

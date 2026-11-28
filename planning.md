@@ -147,3 +147,32 @@ and ~4e-4-7e-4 (30-50%) as "no sign the LR is too high". Decay moved to 60-65% a
 vs static: +0.0109/+0.0124/+0.0186 (mean +0.0140 >= +0.0116), so the rule says ACCEPT; vs frozen mean +0.0368. Non-agent
 checkpoint md5s are identical. The exact report values were not logged in this run; a flag-gated `uw_report` field in the
 decision log now records them.
+
+## Iteration 8 design note (replay iteration 6, live end-of-budget finalization only; jobs 2344251 + 2344252)
+- Motivation: attempt 7b showed the end-of-budget finalization picks a better EMA (beta 0.99, about 0.001-0.002 nats within
+  run), but a full live rerun resamples the trajectory (run-to-run noise ~0.01) and hides it. So this time the trajectory is
+  held fixed and only the finalization changes.
+- Code: the attempt-7b finalization code (commit 01290898: `--final_at_end`, `--ema_extra_betas`, `beta` in
+  `set_final_weights`/`final_state`, avg exclusion of the end snapshot, post-loop guard, smoke script) is ported verbatim.
+- New `--replay_decisions results/archive_iter6_agent` (Claude controller):
+  - Decisions 0-9 (3%, 10%, ..., 90%) re-issue the parsed iteration-6 response logged for the same decision index
+    (ops, hypothesis, rationale; no tools were used). No CLI call is made. The memory entry is the one the live agent
+    would have appended.
+  - `load_replay` cross-checks the decision log against agent_raw: same count, ops and hypothesis, a tool-free
+    claude_cli entry, and the job id from job.json.
+  - The harness checks `tokens_seen` exactly against the log.
+  - Any mismatch raises; there is no fallback to a live call.
+  - Each replayed line keeps the original agent_backend / model / agent_tokens / wall_clock_s / rationale and adds
+    `replayed`, `replay_source`, `replay_job` and `replay_fidelity` (val vs logged).
+- Decision 10 is a live `claude -p` (claude-sonnet-5-5) call at p = 1.0 (300,023,808 tokens). Iteration 6's 97%
+  decision is dropped. Only `set_final_weights` takes effect there.
+- Hardware matched to iteration 6: s0 `--nodelist=j005-ds` (A100 80GB PCIe), s1/s2 `--nodelist=o001` (H200). Same
+  compile/TF32/dtype settings. `run_agent_rerun.sbatch` reads `RUNS_FILE` (default = the iteration-6 run list).
+- Pre-declared rule (`src/replay_report.py`): keep the run only if val gain vs static > +0.0140, at least 2/3 seeds
+  have a lower vb_final val than iteration 6, and non-default >= 9/33. Otherwise restore iteration 6 from
+  `results/archive_iter6_agent/` and verify md5.
+- Result: all three tasks COMPLETED on the iteration-6 nodes, with decisions 0-9 replayed on every seed. The live end
+  decision chose EMA beta 0.99 on all three seeds (-0.0014 vs EMA 0.98 within each run). Val vs static was +0.0166
+  (> +0.0140), 2/3 seeds beat iteration 6, and non-default was 9/33, so the run was KEPT. Fidelity: the trajectory is not
+  bit-reproducible (90% drift 0.0054 / 0.0022 / 0.0031), so most of the change against iteration 6 is noise
+  (REPORT 5.000).

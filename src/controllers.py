@@ -80,6 +80,18 @@ TOOLS_DOC = """EVIDENCE TOOLS (optional, used BEFORE you commit to an action; yo
   {"tool":"ema_eval"}            # free: val loss of the EMA weights
   {"tool":"avg_eval","k":<int>}  # free: val loss of the average of current weights and the last k snapshots"""
 
+# --ema_extra_betas only: the set_final_weights line with the optional EMA beta (other lines of ACTIONS_DOC unchanged)
+_SFW_LINE = ACTIONS_DOC.split("\n")[-1]
+
+
+def actions_doc_with_betas(betas):
+    hz = ", ".join(f"beta {b:g} ~{int(round(5 / (1 - b)))}-step horizon" for b in betas)
+    line = ('  {"op":"set_final_weights","mode":"last"|"ema"|"avg_last_k","k":<int>,"beta":<float, optional, mode ema only>}  '
+            f'# which weights are scored at the end of budget (EMAs are updated every 5 steps; available betas: {hz}; '
+            'a missing beta means 0.98; avg_last_k averages current weights with the last k decision snapshots)')
+    return ACTIONS_DOC.replace(_SFW_LINE, line)
+
+
 # Same as TOOLS_DOC without the branch_probe entry (shown only when --probe_min_frac blocks probes at a decision point)
 TOOLS_DOC_NOPROBE = TOOLS_DOC.split('  {"tool":"branch_probe"')[0] + '  {"tool":"ema_eval"}' + TOOLS_DOC.split('  {"tool":"ema_eval"}')[1]
 
@@ -104,7 +116,13 @@ class Claude:
         self.lr_prior_on = bool(getattr(args, "lr_prior", False))
         self.probe_min_frac = float(getattr(args, "probe_min_frac", 0.0) or 0.0)
         self.uw_fix = bool(getattr(args, "uw_fix", False))
+        extra = [float(x) for x in (getattr(args, "ema_extra_betas", "") or "").split(",") if x.strip()]
+        self.ema_betas = [0.98] + extra if extra else None  # None = legacy prompt (byte-identical)
+        self.final_at_end = bool(getattr(args, "final_at_end", False))
         self.tmp = tempfile.mkdtemp(prefix="claude_agent_")
+        self.replay = None  # --replay_decisions: logged responses of an earlier run, replayed for all but the last decision
+        if getattr(args, "replay_decisions", None):
+            self.replay = load_replay(args.replay_decisions, getattr(args, "replay_arm", "claude_agent"), args.arch, args.seed)
 
     def _call(self, prompt):
         t0 = time.time()
@@ -140,7 +158,9 @@ class Claude:
         late = [x for x in extra if x >= 0.5]
         if early:
             txt += ", plus an extra early point at " + ", ".join(f"{x*100:g}%" for x in early) + " of the budget, right after warmup"
-        if late:
+        if late and self.final_at_end and all(x >= 1.0 - 1e-9 for x in late):
+            txt += ", plus a finalization point at 100% of the budget, after the last training step"
+        elif late:
             txt += ", plus a late finalization point at " + ", ".join(f"{x*100:g}%" for x in late) + " of the budget"
         return txt + ")"
 
@@ -178,7 +198,26 @@ class Claude:
                 f"{where} onward, because probes of a few hundred constant-LR steps right after warmup systematically favour "
                 "lower peak LRs and do not predict end-of-run loss at this horizon.")
 
+    def _final_review_end_text(self, fr):
+        betas = self.ema_betas or [0.98]
+        hz = "; ".join(f"beta {b:g} = ~{int(round(5 / (1 - b)))}-step horizon" for b in betas)
+        return (
+            "FINALIZATION DECISION (this is your LAST decision point). The training budget is exhausted: all budget "
+            "tokens have been processed and no further training will happen. The weights evaluated below ARE the "
+            "candidate final weights. The following forward-only evaluations were run for free just now on the decision validation split "
+            "(no training tokens):\n" + json.dumps(fr) + "\n"
+            "How to read them: val_current_weights = the last weights of training. val_ema_weights = the beta 0.98 EMA; "
+            "val_ema_weights_by_beta lists every available EMA, all updated every 5 steps (" + hz + "). "
+            "avg_current_with_prev_k_snapshots = the last weights averaged with the k decision snapshots before this one; "
+            "set_final_weights {\"mode\":\"avg_last_k\",\"k\":k} scores exactly that average.\n"
+            "Only set_final_weights has any effect now: {\"mode\":\"last\"}, {\"mode\":\"ema\",\"beta\":<one of the available betas>} "
+            "(a missing beta means 0.98), or {\"mode\":\"avg_last_k\",\"k\":<1 or 2>}. Any other op is ignored. "
+            "\"continue\" (an empty ops list) keeps the currently selected mode (final_weights_mode_now)."
+        )
+
     def _final_review_text(self, fr):
+        if self.final_at_end:
+            return self._final_review_end_text(fr)
         return (
             "FINALIZATION DECISION (this is your LAST decision point; it is the last chance to change the outcome).\n"
             f"About {fr['remaining_main_steps']} optimizer steps ({fr['remaining_tokens']:,} tokens, {100*(1-fr['progress']):.1f}% of the budget) remain. "
@@ -199,6 +238,7 @@ class Claude:
     def _prompt(self, rep, tool_results=None):
         rep = dict(rep)
         fr = rep.pop("final_review", None)
+        actions_doc = actions_doc_with_betas(self.ema_betas) if self.ema_betas else ACTIONS_DOC
         parts = [
             "You are the optimization controller for a running GPT-style language-model pretraining job. You make the in-training "
             "decisions a careful practitioner would make. Objective: the LOWEST POSSIBLE held-out loss at the END of a fixed token "
@@ -212,7 +252,7 @@ class Claude:
             "124M recipe for ~10B tokens at 0.5M tokens/step: peak LR 6e-4, wd 0.1, decay only in the last 10%). It was not tuned for this 300M-token, "
             "32K-tokens/step budget and may be miscalibrated (LR, decay timing/length, weight decay, final-weight choice). Leaving it unchanged is itself a decision with consequences; so is changing it. Choose whatever you "
             "expect to give the lowest final loss. You may change things at any decision point, and you can revisit later.",
-            ACTIONS_DOC,
+            actions_doc,
             "Separate, independently motivated changes may be issued at separate decision points, so that the effect of each can be "
             "attributed in the validation history; combining several ops in one decision is also allowed.",
         ]
@@ -262,7 +302,35 @@ class Claude:
                 return
             time.sleep(5)
 
+    def _replayed(self, di, rep):
+        """--replay_decisions: return the logged response of the source run for decision `di` (no CLI call).
+        Any mismatch is a hard failure; there is never a silent fallback to a live call or to "continue"."""
+        R = self.replay
+        if di >= len(R["decisions"]):
+            raise ReplayError(f"replay: no logged decision {di} in {R['decisions_path']}")
+        d, js = R["decisions"][di], R["parsed"][di]
+        if d["decision_index"] != di:
+            raise ReplayError(f"replay: decision_index {d['decision_index']} != {di} in {R['decisions_path']}")
+        if abs(float(d["progress"]) - float(rep["progress"])) > 5e-4:  # full runs are also checked exactly on tokens_seen (harness)
+            raise ReplayError(f"replay: decision {di} progress {rep['progress']} != logged {d['progress']}")
+        ops = [o for o in (js.get("ops") or []) if isinstance(o, dict) and "op" in o]
+        # same memory entry the live agent appended (val is this run's own validation value, as the agent would see it)
+        self.memory.append(dict(decision=di, progress=rep["progress"], val=rep["val_history"][-1]["val"] if rep["val_history"] else None,
+                                hypothesis=js.get("hypothesis", ""), tools=None, ops=ops))
+        with open(self.calls_log, "a") as f:  # provenance: the original raw CLI response, marked as replayed
+            f.write(json.dumps(dict(R["raw"][di], replayed=True, replay_source=f"{R['raw_path']}#{di}", replay_job=R["job"])) + "\n")
+        return dict(action=action_name(ops), ops=ops, tools_used=[], tool_results=None, agent_tokens=d.get("agent_tokens", 0),
+                    hypothesis=js.get("hypothesis", ""), rationale=js.get("rationale", ""),
+                    replay=dict(replay_source=f"{R['decisions_path']}#{di}", replay_job=R["job"], agent_backend=d["agent_backend"],
+                                model=d["model"], wall_clock_s=d["wall_clock_s"], logged_tokens_seen=d["tokens_seen"],
+                                logged_val_loss=d["val_loss"]))
+
     def decide(self, di, rep, tr):
+        if self.replay is not None:
+            if self.dec_points is None:
+                raise ReplayError("replay: decision points not set")
+            if di < len(self.dec_points) - 1:
+                return self._replayed(di, rep)
         if self.pilot_on and self.pilot is None:
             self.load_pilot()
         rep = dict(rep); rep["arch"] = tr.arch
@@ -300,6 +368,50 @@ class Claude:
                                 hypothesis=js.get("hypothesis", ""), tools=tool_results, ops=ops))
         return dict(action=action_name(ops), ops=ops, tools_used=tools_used, tool_results=tool_results, agent_tokens=tok,
                     hypothesis=js.get("hypothesis", ""), rationale=js.get("rationale", ""))
+
+
+class ReplayError(RuntimeError):
+    pass
+
+
+def load_replay(src_dir, arm, arch, seed):
+    """Load and cross-check the decision log and raw CLI responses of an earlier run (e.g. results/archive_iter6_agent).
+    Raises ReplayError on anything missing, unparsable or inconsistent."""
+    rel = lambda q: os.path.relpath(q, ROOT)
+    base = src_dir if os.path.isabs(src_dir) else os.path.join(ROOT, src_dir)
+    dp = os.path.join(base, "decisions", f"{arm}_{arch}_s{seed}.jsonl")
+    rp = os.path.join(base, "agent_raw", f"{arm}_{arch}_s{seed}.jsonl")
+    jp = os.path.join(base, "job.json")
+    for q in (dp, rp, jp):
+        if not os.path.exists(q):
+            raise ReplayError(f"replay: missing {q}")
+    try:
+        job = int(json.load(open(jp))["job_id"])
+        decs = [json.loads(l) for l in open(dp) if l.strip()]
+        raws = [json.loads(l) for l in open(rp) if l.strip()]
+    except Exception as e:  # noqa
+        raise ReplayError(f"replay: cannot parse source logs: {e!r}")
+    if len(raws) != len(decs):  # one CLI call per decision is required (no tool round-trips in the source run)
+        raise ReplayError(f"replay: {len(raws)} raw responses vs {len(decs)} decisions in {dp}")
+    parsed = []
+    for i, (d, r) in enumerate(zip(decs, raws)):
+        if d.get("decision_index") != i or "error" in r or "response" not in r:
+            raise ReplayError(f"replay: bad entry {i} in {dp} / {rp}")
+        # tools_used may only hold the free pre-computed evidence of a finalization decision (final_review), never requested tools
+        if d.get("agent_backend") != "claude_cli" or (d.get("tools_used") and not d.get("final_review")):
+            raise ReplayError(f"replay: decision {i} is not a tool-free claude_cli decision")
+        m = re.search(r"\{.*\}", r["response"], re.S)
+        try:
+            js = json.loads(m.group(0))
+        except Exception as e:  # noqa
+            raise ReplayError(f"replay: cannot parse raw response {i}: {e!r}")
+        if js.get("tools"):
+            raise ReplayError(f"replay: raw response {i} requested tools")
+        ops = [o for o in (js.get("ops") or []) if isinstance(o, dict) and "op" in o]
+        if ops != (d.get("action_args") or {}).get("ops", []) or js.get("hypothesis", "") != d.get("hypothesis", ""):
+            raise ReplayError(f"replay: raw response {i} does not match the decision log")
+        parsed.append(js)
+    return dict(decisions=decs, raw=raws, parsed=parsed, job=job, decisions_path=rel(dp), raw_path=rel(rp))
 
 
 def make_controller(a):

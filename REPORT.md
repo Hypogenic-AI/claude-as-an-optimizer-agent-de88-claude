@@ -6,7 +6,22 @@
 > design and protocol, and reports behaviour from the decision logs. The only loss numbers here are **validation-split**
 > statistics the harness logged (`results/analysis.json`); held-out test results come only from the scorer and are authoritative.
 
-> **Iteration 6 (this version).** The three primary `claude_agent` seeds were rerun once more (Slurm array 2343684) with
+> **Iteration 8 (this version): replay of iteration 6 with a live end-of-budget finalization.** The three primary
+> `claude_agent` seeds were rerun (Slurm jobs 2344251 = s0, 2344252 = s1/s2) with `--replay_decisions results/archive_iter6_agent`.
+> - **Replayed, not live: decisions 0–9 (3%, 10%, …, 90%).** These were **not** new LLM calls. Each re-issues the response that
+>   `claude-sonnet-5-5` returned through the Claude CLI for the same decision index in iteration-6 job 2343684 (ops, hypothesis,
+>   rationale). The decision lines keep that run's `agent_backend: "claude_cli"`, `model`, `agent_tokens`, `wall_clock_s` and
+>   `rationale`, and are marked `replayed: true`, `replay_source`, `replay_job: 2343684`.
+> - **Live: only decision 10.** It is a real `claude -p` call at p = 1.0, after the last training step (`--final_at_end`), and
+>   only `set_final_weights` takes effect there. The agent can pick among EMA β = 0.98 / 0.99 / 0.995 (`--ema_extra_betas
+>   0.99,0.995`), the last weights, and averages with earlier snapshots.
+> - Iteration 6's 97% decision was dropped. Iteration-6 artifacts are in `results/archive_iter6_agent/` and iteration-8 logs in
+>   `results/archive_iter8_agent/`. Non-agent artifacts are md5-identical before and after the run.
+> - The pre-declared rule was met (validation vs static +0.0166 > +0.0140; 2/3 seeds lower than iteration 6; 9/33 non-default),
+>   so these are now the primary agent checkpoints. Section 5.000 has the fidelity caveat: training is not bit-reproducible,
+>   so most of the per-seed change against iteration 6 is trajectory noise, not the finalization.
+>
+> **Iteration 6.** The three primary `claude_agent` seeds were rerun once more (Slurm array 2343684) with
 > one agent-only fix on top of iteration 5. The `update_to_weight_ratio_since_last_decision` field in the agent's state
 > report had been **always 0.0** in every earlier iteration. The harness took the decision snapshot before building the
 > report, then compared the current weights with that same snapshot. The new flag `--uw_fix` (default off, which keeps the
@@ -157,7 +172,82 @@ agent tokens and wall time), and `figures/curves_seed0.png` (training-loss and a
 
 Agent behaviour (qualitative, from `results/decisions/`): see Section 5.1.
 
-### 5.00 Iteration 6 (current primary `claude_agent`, 3 seeds × 11 decisions, job 2343684)
+### 5.000 Iteration 8 (current primary `claude_agent`): iteration-6 decisions replayed, live end-of-budget finalization (jobs 2344251, 2344252)
+**Design.** This iteration holds the trajectory decisions fixed and changes only the finalization. Attempt 7b had shown
+that a full live rerun resamples the trajectory, and that the noise (about 0.01) hides a finalization gain of about 0.001–0.002.
+- **Finalization code.** Ported verbatim from the rejected attempt 7b (commit 01290898): `--final_at_end`, `--ema_extra_betas`,
+  `beta` in `set_final_weights`/`final_state`, the end-snapshot exclusion for `avg_last_k`, and the post-loop guard.
+- **Replay mechanism (`--replay_decisions`, new).**
+  - For decision indices 0–9, the Claude controller makes no CLI call. It returns the parsed iteration-6 response for that
+    index and appends the same memory entry the live agent would have had. The val in that entry is this run's own value.
+  - `load_replay` cross-checks the decision log against `agent_raw`: same count, same ops and hypothesis, every entry a
+    tool-free `claude_cli` decision. It reads the job id from `job.json`.
+  - The harness checks `tokens_seen` exactly against the iteration-6 log.
+  - Any mismatch stops the run; there is no fallback.
+- **Hardware.** Matched to iteration 6: s0 on j005-ds (A100 80GB PCIe; the job was restricted to j004-ds/j005-ds), s1/s2 on o001
+  (H200). Compile, TF32 and dtype settings are unchanged.
+- **Smoke test.** Job 2344250 (400 steps, code path only) passed. Its outputs were deleted.
+
+**Provenance (stated openly).**
+- The ops at 3% (`set_lr` 1.2e-3) and 40% (`start_decay` at 60%/65%/60%, linear, floor 0.02) were chosen by Claude in
+  iteration 6. Here they were re-issued from the log.
+- 30 of the 33 decision lines are replays of iteration-6 CLI decisions. The 3 end-of-budget lines are new live CLI decisions
+  (`replayed: false`).
+- The scorer's non-default count (9/33) therefore includes 6 replayed decisions (`set_lr`, `start_decay`) and 3 live ones.
+
+**Fidelity** (val on the decision split at each replayed decision, iteration 8 vs iteration 6; `results/replay_report.json`):
+
+| seed | GPU (both runs) | abs diff at 3% / 10% / 50% / 90% | max abs diff (decisions 0–9) | diff at 90% | train-loss abs diff mean / max |
+|---|---|---|---|---|---|
+| 0 | A100 80GB PCIe | 0.0025 / 0.0121 / 0.0025 / 0.0054 | 0.0121 | **0.0054 (drift)** | 0.0063 / 0.068 |
+| 1 | H200 | 0.0053 / 0.0113 / 0.0032 / 0.0022 | 0.0113 | 0.0022 | 0.0052 / 0.071 |
+| 2 | H200 | 0.0054 / 0.0184 / 0.0072 / 0.0031 | 0.0184 | **0.0031 (drift)** | 0.0060 / 0.062 |
+
+- **Drift.** By the pre-declared 0.003 threshold at 90%, seeds 0 and 2 drifted. Seed 1 did not.
+- **Not reproducible even before any op.** The trajectories already differ at the 3% decision, before any agent op is applied.
+  Iteration 5, iteration 6 and attempt 7b also differ there by 0.002–0.005 for the same seed, recipe and GPU type.
+- **Cause.** GPU/`torch.compile` training is not bit-reproducible here. Replaying the decisions on matched hardware keeps the
+  same *recipe trajectory* (identical ops at identical token counts), but not the same weights.
+
+**End-of-budget decision** (live; p = 1.000 at exactly 300,023,808 tokens). The evidence is on the decision split `tr.vb`, as
+shown to the agent. Candidates on `vb_final` were evaluated after the run and never shown to the agent.
+
+| seed | last | EMA 0.98 | EMA 0.99 | EMA 0.995 | avg_prev_1 | avg_prev_2 | chosen |
+|---|---|---|---|---|---|---|---|
+| 0, decision split | 3.8518 | 3.8512 | **3.8497** | 3.8553 | 3.8649 | 3.8720 | `ema`, β 0.99 |
+| 0, `vb_final` | 3.87293 | 3.87197 | **3.87057** | 3.87627 | 3.88577 | 3.89313 | |
+| 1, decision split | 3.8491 | 3.8478 | **3.8464** | 3.8530 | 3.8636 | 3.8721 | `ema`, β 0.99 |
+| 1, `vb_final` | 3.87022 | 3.86897 | **3.86754** | 3.87413 | 3.88435 | 3.89354 | |
+| 2, decision split | 3.8457 | 3.8451 | **3.8439** | 3.8495 | 3.8585 | 3.8662 | `ema`, β 0.99 |
+| 2, `vb_final` | 3.86639 | 3.86545 | **3.86405** | 3.86932 | 3.87880 | 3.88648 | |
+
+- **Choice.** Every seed chose EMA β = 0.99, the best candidate on both splits. No other ops were issued, so none had to be
+  ignored.
+- **Effect within each run.** On `vb_final`, the choice was −0.0014 against iteration 6's choice (EMA 0.98) on every seed, and
+  −0.0023 to −0.0027 against the last weights. This is the effect attributable to the change, and it reproduces attempt 7b.
+
+**Validation-split paired comparison** (`results/analysis.json`; n = 3; other − agent, > 0 means the agent is lower; not the held-out test):
+
+| comparison | s0, s1, s2 | mean | 95% t-CI | p |
+|---|---|---|---|---|
+| vs frozen | +0.0378, +0.0354, +0.0450 | +0.0394 | [+0.027, +0.052] | 0.005 |
+| vs static `adamw_wsd_lr1.5e-3` | +0.0088, +0.0156, +0.0254 | +0.0166 | [−0.004, +0.037] | 0.075 |
+
+- **Agent val per seed:** 3.87057 / 3.86754 / 3.86405. Iteration 6 had 3.8684 / 3.87076 / 3.87081, so the changes are
+  +0.0022 / −0.0032 / −0.0068.
+- **Acceptance (pre-declared rule): KEEP.** Validation mean vs static is +0.0166 > +0.0140. Seeds 1 and 2 have a lower
+  `vb_final` val than iteration 6 (2/3). The non-default fraction is 9/33. Both runs (s0 on j005-ds, s1/s2 on o001) used the
+  iteration-6 hardware. No seeds were mixed or selected.
+- **Honest attribution.**
+  - Only about 0.0014 per seed comes from the finalization change; that much is measured within each run.
+  - The rest of the per-seed change (+0.004, −0.002, −0.005 beyond it) is drift in the replayed trajectory, the same kind of
+    noise seen between earlier reruns.
+  - s0's trajectory came out about 0.004 worse than iteration 6, and s2's about 0.005 better.
+  - So the +0.0026 rise of the mean over iteration 6 is mostly a favourable draw. The CI vs static now includes 0 because the
+    seed spread grew.
+- The held-out test scores from the external scorer are authoritative.
+
+### 5.00 Iteration 6 (archived in `results/archive_iter6_agent/`, 3 seeds × 11 decisions, job 2343684)
 **Bug.** In the decision loop, `tr.snapshot(di)` runs before `tr.report(...)`. `report()` computed the update/weight
 ratios against `self.snapshots[-1]`, which is the snapshot just taken, so every reported ratio was 0.0. Seed 2 of
 iteration 5 noticed this ("look like rounding or a logging artefact"). The one in-run signal that bears directly on the
@@ -392,6 +482,14 @@ the held-out test is for the scorer to decide.
 - **Session time.** The 300M-token runs (about 46 min each) pushed the session past its 60-min limit.
 
 ## 8. Conclusions and next steps
+**Iteration 8.** Re-issuing iteration 6's logged decisions and making only the end-of-budget finalization live works
+mechanically, with hard provenance checks. Every seed chose EMA β = 0.99 at the true end of budget, the best candidate on both
+validation splits, for −0.0014 per seed against EMA-0.98. However, the trajectory itself is not bit-reproducible on matched
+hardware: val differs by 0.002–0.005 already at 3%, and by up to 0.005 at 90%. So comparisons with an earlier draw stay noisy
+at about the 0.005 level. The pre-declared rule was met (+0.0166 vs static), but most of that rise is a favourable draw.
+Next: to measure small finalization effects, compare within a run (as `final_candidates_val_final_split` does), or make
+training deterministic for all arms.
+
 **Iteration 6.** The update/weight-ratio field of the state report was always zero, and is now fixed (`--uw_fix`). The
 agent did use the real signal. It cited per-step ratios of about 1e-3 at 10%, falling to 4e-4–7e-4 by 30–50%, and read
 them as "no sign the LR is too high or wrong". It still did not revisit the LR after 3%. The 3% choice moved from 1.1e-3
