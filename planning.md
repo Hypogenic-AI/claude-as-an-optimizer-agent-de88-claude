@@ -100,3 +100,26 @@ Change (primary agent arm only; all other runs and checkpoints untouched, md5-ch
    prompt: separate, independently motivated changes may be issued at separate decisions for attribution; compounds remain allowed.
    The `--lr_prior` block, the 3% decision and the 10% cadence are unchanged. No action is hard-coded.
 4. Iteration-2 agent artifacts are archived in `results/archive_iter2_agent/`.
+
+## Iteration 5 design note (agent-only rerun, Slurm array 2343620)
+Diagnosis. In iteration 3, the spread across seeds came from the peak-LR choice at the 3% decision. Seeds 0 and 2 raised the
+LR without probing and beat the static arm. Seed 1 ran a 120-step `branch_probe` ({} vs 1.2e-3), the control won, it kept
+6e-4, and it fell behind static. In iteration 2, seed 2's 150-step probe also favoured the control. A rejected attempt
+(job 2343576) made each probe end with a 30% anneal (`--probe_cooldown_frac 0.3`). That cut the low-LR advantage in the
+probes by about one third but never flipped the ranking, and probe overhead grew to about 5% of the budget. Conclusion: no
+affordable in-run probe ranks the peak LR correctly right after warmup at this horizon.
+Change (primary agent arm only; all other runs and checkpoints untouched, md5-checked):
+1. `--probe_min_frac F` (harness, default 0 = old behaviour). When F > 0, `branch_probe` is unavailable at any decision whose
+   progress is below F. A request is refused: no tokens are charged, a `probe_refused` note goes into tool-result memory,
+   and the probe is not counted in `tools_used`. F = 0.08, so the probe is disabled only at the 3% decision.
+2. Prompt (controller, only while the probe is unavailable): the `branch_probe` entry is removed from the EVIDENCE TOOLS list,
+   and one "PROBE AVAILABILITY" sentence explains that probes start at the 10% decision, because short constant-LR probes
+   right after warmup favour lower peak LRs and do not predict end-of-run loss. The `--lr_prior` block is unchanged, and no
+   action, static/test/scorer number or earlier-iteration result is added.
+3. Everything else is unchanged: `--extra_decision_fracs 0.03,0.97 --final_review --lr_prior`, the action space, the model,
+   the budget, and probes from 10% to 97%. The `--probe_cooldown_frac` code is not on this branch. Iteration-3 agent artifacts
+   are archived in `results/archive_iter3_agent/`. Pre-declared primary: seeds 0-2 of this run, with no seed mixing or selection.
+Outcome (job 2343620, all COMPLETED): every seed set peak LR 1.1e-3 at 3% (no probe requested, so the refusal path was
+never triggered), chose "continue" at 10% without probing, moved the decay to 60-65% at the 40%/50% decision, and chose
+EMA at 97%. Non-default 9/33. Validation vs static: +0.0115/+0.0085/+0.0147 (mean +0.0116). Validation vs frozen: mean
++0.034. The scorer's held-out test numbers are authoritative.

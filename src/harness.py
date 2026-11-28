@@ -115,6 +115,10 @@ class Trainer:
         self.final_mode = {"mode": "last"}
         self.snapshots = []    # list of dicts: decision index, step, model (cpu), opt (cpu), rec
         self.probe_streams = 0
+        self.probe_min_frac = 0.0  # --probe_min_frac: branch_probe unavailable at decisions with progress below this (0 = always)
+
+    def probe_available(self):
+        return not (self.probe_min_frac > 0 and self.p < self.probe_min_frac)
 
     @property
     def p(self):
@@ -383,6 +387,7 @@ def apply_ops(rec, ops, tr, dry=False):
 def run(args, controller):
     rec = json.loads(args.recipe)
     tr = Trainer(args.arch, args.seed, rec)
+    tr.probe_min_frac = float(getattr(args, "probe_min_frac", 0.0) or 0.0)
     t0 = time.time()
     n_dec = int(round(1 / args.cadence)) - 1 if controller is not None else 0
     dec_points = [(i + 1) * args.cadence for i in range(n_dec)]
@@ -455,6 +460,8 @@ def main():
     ap.add_argument("--lr_prior", action="store_true", help="add the LR prior-evidence block to the Claude agent prompt (agent only)")
     ap.add_argument("--final_review", action="store_true",
                     help="at the LAST decision point, pre-compute EMA/averaging evals and show a finalization block (agent only)")
+    ap.add_argument("--probe_min_frac", type=float, default=0.0,
+                    help="branch_probe is refused (no tokens charged) at decisions with progress below this fraction (agent only; 0 = off)")
     ap.add_argument("--model", default="claude-sonnet-5-5")
     ap.add_argument("--budget_steps", type=int, default=None)
     ap.add_argument("--out_dir", default="results")

@@ -80,6 +80,9 @@ TOOLS_DOC = """EVIDENCE TOOLS (optional, used BEFORE you commit to an action; yo
   {"tool":"ema_eval"}            # free: val loss of the EMA weights
   {"tool":"avg_eval","k":<int>}  # free: val loss of the average of current weights and the last k snapshots"""
 
+# Same as TOOLS_DOC without the branch_probe entry (shown only when --probe_min_frac blocks probes at a decision point)
+TOOLS_DOC_NOPROBE = TOOLS_DOC.split('  {"tool":"branch_probe"')[0] + '  {"tool":"ema_eval"}' + TOOLS_DOC.split('  {"tool":"ema_eval"}')[1]
+
 
 class Claude:
     backend = "claude_cli"
@@ -99,6 +102,7 @@ class Claude:
         self.cadence = args.cadence
         self.dec_points = None  # set by the harness (includes any --extra_decision_fracs)
         self.lr_prior_on = bool(getattr(args, "lr_prior", False))
+        self.probe_min_frac = float(getattr(args, "probe_min_frac", 0.0) or 0.0)
         self.tmp = tempfile.mkdtemp(prefix="claude_agent_")
 
     def _call(self, prompt):
@@ -163,6 +167,16 @@ class Claude:
             "at the token cost stated in the EVIDENCE TOOLS section; remember short probes measure only the next few hundred steps."
         )
 
+    def _probe_blocked(self, rep):
+        return self.probe_min_frac > 0 and rep.get("progress", 1.0) < self.probe_min_frac
+
+    def _probe_availability_text(self):
+        nxt = [x for x in (self.dec_points or []) if x >= self.probe_min_frac - 1e-9]
+        where = f"the {nxt[0]*100:g}% decision point" if nxt else f"{self.probe_min_frac*100:g}% of the budget"
+        return ("PROBE AVAILABILITY: branch_probe is not available at this decision point; look-ahead probes become available from "
+                f"{where} onward, because probes of a few hundred constant-LR steps right after warmup systematically favour "
+                "lower peak LRs and do not predict end-of-run loss at this horizon.")
+
     def _final_review_text(self, fr):
         return (
             "FINALIZATION DECISION (this is your LAST decision point; it is the last chance to change the outcome).\n"
@@ -202,7 +216,9 @@ class Claude:
             "attributed in the validation history; combining several ops in one decision is also allowed.",
         ]
         if self.tools_on and tool_results is None:
-            parts.append(TOOLS_DOC)
+            parts.append(TOOLS_DOC_NOPROBE if self._probe_blocked(rep) else TOOLS_DOC)
+        if self._probe_blocked(rep):
+            parts.append(self._probe_availability_text())
         if self.lr_prior_on:
             parts.append(self._lr_prior_text())
         if self.pilot is not None:
@@ -252,6 +268,10 @@ class Claude:
             tool_results = []
             for t in js["tools"][:3]:
                 name = t.get("tool")
+                if name == "branch_probe" and not tr.probe_available():
+                    # flag-gated (--probe_min_frac): refused like probes past 97%; no tokens charged, not counted in tools_used
+                    tool_results.append(dict(tool=name, probe_refused="branch_probe is not available at this decision point (no tokens charged)"))
+                    continue
                 if name == "branch_probe":
                     tool_results.append(dict(tool=name, results=tr.tool_branch_probe(t.get("configs", [{}]), t.get("steps", 20))))
                 elif name == "ema_eval":

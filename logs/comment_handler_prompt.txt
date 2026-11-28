@@ -11,89 +11,88 @@ You are working on an existing research project. The user has provided feedback 
 Experiment-stage modification only.
 
 ## Previous attempts from this node
-None. This is attempt_1 from parent node 4721bba ("AutoResearch candidate iteration 1"). That node is the iteration-2 agent rerun (Slurm 2343499). It added an extra decision at 3% (`--extra_decision_fracs 0.03`) and the `--lr_prior` prompt block. Its public scores are:
-- `gain_over_frozen` = 0.0270 (satisfied)
-- `gain_over_best_static` = 0.0049 (satisfied, but the margin over its target is only about 0.002)
-- `compute_budget_ratio` = 1.0 (satisfied)
-- `min_token_budget` = 300,023,808 (satisfied)
-- `agent_nondefault_action_fraction` = 5/30 = 0.167. This is **not satisfied** (target 0.2) and is the bottleneck.
+- **Parent a712f20** (the REPORT's iteration 3, Slurm array 2343539). Every property is satisfied:
+  - gain_over_best_static = 0.0084; per seed +0.0110, **−0.0049**, +0.0192.
+  - gain_over_frozen = 0.0305.
+  - agent_nondefault_action_fraction = 0.273.
+  - compute_budget_ratio = 1.0 and min_token_budget = 300,023,808.
 
-The decision logs show where the actions are lost. Every seed acts once or twice early: a peak-LR change at 3% and a decay move at 10–30%. Seed 2 merged both into one `compound` decision. After that, every decision is "continue". That includes the 90% decision, where all seeds kept the last weights. Iteration 1 used to spend non-default actions on final weights at that point. Whiteboard tip T3 makes the same diagnosis.
+  The variance comes from the peak-LR choice at the 3% decision:
+  - Seeds 0 and 2 raised the peak LR to 1.0e-3 and 1.2e-3 without probing. Both beat static.
+  - Seed 1 ran a 120-step `branch_probe` ({} vs 1.2e-3). The control won the short probe, so the seed kept 6e-4 and fell behind static.
+  - In iteration 2, seed 2's 150-step probe also favoured the control.
+- **Attempt 1 (rejected, child e3ba039, job 2343576).** It added `--probe_cooldown_frac 0.3`, so each probe ended with a 30% anneal.
+  - The anneal cut the low-LR advantage in the probes by about one third but never flipped the ranking (annealed gaps +0.09 to +0.20 at 120 steps).
+  - The agent trusted the probes. Seed 1 again kept 6e-4 and also paid about 5% of its budget in probe overhead.
+  - gain_over_best_static dropped to 0.0007 (per seed +0.0138, −0.0146, +0.0029), so the property was lost.
+  - Lesson (whiteboard T7): no affordable in-run probe ranks the peak LR correctly at this horizon. Probing at 3% hurts twice: it misleads the LR choice and it spends main-trajectory steps.
 
 ## Proposed modification
-**Add one real, flag-gated "finalization" decision point late in the decay (at 97% of the budget) for the primary `claude_agent` arm. Give it a dedicated prompt block with pre-computed end-of-run evidence. Then rerun only the 3 `claude_agent` seeds at the same 300,023,808-token budget.**
+**Make the 3% decision probe-free for the peak-LR choice, and give the agent an honest note on why.** Then rerun only the primary `claude_agent` arm (seeds 0, 1, 2).
 
-This adds a decision with real, low-cost levers that the current design does not surface well:
-- the choice of final weights (last / EMA / average of snapshots);
-- the decay floor for the last stretch. The agent picked floor 0.02 on every seed. Decaying to 0 over the last few percent is a standard small gain, and `min_lr_ratio` may already be 0.
-
-Its value is legitimate (it can lower held-out loss), and a truthful "continue" stays possible when nothing is better.
-
-Concrete steps for comment mode:
-
-1. **Harness (`src/harness.py`).**
-   - Reuse the existing `--extra_decision_fracs` mechanism by passing `--extra_decision_fracs 0.03,0.97`. Decision points are already sorted, de-duplicated and contiguous, giving 11 decisions per seed.
-   - Add a new flag `--final_review` (default off, so every other arm is byte-identical). When it is on and the current decision is the last one, compute the free forward-only evidence before calling the controller and attach it to the state report:
-     - current-weights validation loss;
-     - `tool_ema_eval()`;
-     - the `avg_last_k` evaluations for k = 1, 2;
-     - the remaining tokens and the current LR / planned floor.
-
-     These evaluations are forward-only and are not counted as training tokens, which matches the interface.
-   - Record these as `tools_used` (`ema_eval`, `avg_eval`) only if they were actually run.
-
-2. **Controller (`src/controllers.py`, `Claude._prompt`).**
-   - When `--final_review` is on and this is the last decision, append a "FINALIZATION DECISION (last chance to change the outcome)" block. It should state:
-     - the evaluations above, side by side;
-     - that `set_final_weights` selects which weights are scored;
-     - that `start_decay` with `at_fraction:"now"` and a `min_lr_ratio` (possibly 0) re-anchors the remaining ~3% of the anneal;
-     - that "continue" is a valid choice if neither helps.
-   - Also add one neutral sentence to the general prompt: separate, independently motivated changes may be issued at separate decisions so their effects can be attributed. Do **not** forbid compounds. Do **not** hard-code any action.
-   - Keep the `--lr_prior` block exactly as it is.
-
-3. **Run.** Add `--final_review --extra_decision_fracs 0.03,0.97` to the three lines of `scripts/runs_agent_rerun.txt` and submit `scripts/run_agent_rerun.sbatch` as a 3-task array. Follow `.claude/skills/dsi-slurm-native/SKILL.md`:
-   - read the skill first;
-   - submit with `sbatch` from the workspace;
-   - send Slurm logs and `job.json` to `dsi-slurm-artifacts/<JOB_ID>/`;
-   - keep the A40/L40S exclusion, because one run takes about 46 min on A100/H200.
-
-   Before submitting, archive the current iteration-2 agent artifacts (`results/{runs,decisions,agent_raw,ckpt}/claude_agent_*`, `analysis.json`, `final_runs.json`) into `results/archive_iter2_agent/`. The harness deletes decision logs at start (tip T2). Record md5 sums of every non-agent checkpoint before and after the run, and do not touch those checkpoints. The login node does only orchestration. No smoke tests or evaluations run outside Slurm.
-
-4. **After the jobs finish.**
-   - Rebuild `results/final_runs.json` and `results/analysis.json` with `src/build_manifest.py`. `claude_agent` stays the single primary arm.
-   - Check that `tokens_processed_total` ≤ `token_budget` for every run.
-   - Check that every decision line has `agent_backend: "claude_cli"`.
-   - The new rerun is the pre-declared primary configuration. Do not mix seeds across iterations or cherry-pick by validation.
-   - If any task fails, report the failure rather than splicing in old seeds.
+1. **Harness (`src/harness.py`): new flag `--probe_min_frac F`, default 0.** The default keeps current behaviour byte-identical for every other arm.
+   - When F > 0, `branch_probe` is unavailable at any decision whose progress is below F. Use F = 0.08 here, so the probe is disabled at the 3% decision only and available again from 10%.
+   - If the agent requests a probe anyway, refuse it the same way probes past 97% are already refused. Charge no tokens, record a short `probe_refused` note in tool-result memory, and leave the refused probe out of `tools_used`.
+   - The `--probe_cooldown_frac` code from the rejected attempt is not on this parent. Do not reintroduce it.
+2. **Controller (`src/controllers.py`): flag-gated text, shown only when the probe is unavailable.**
+   - Remove `branch_probe` from the tool list shown at that decision.
+   - Add one neutral "PROBE AVAILABILITY" sentence: look-ahead probes start from the 10% decision, because probes of a few hundred constant-LR steps right after warmup systematically favour lower peak LRs and do not predict end-of-run loss at this horizon.
+   - Keep the existing `--lr_prior` block exactly as it is, including its mixed evidence.
+   - Do not hard-code an action. Add no numbers from the static arm, the held-out test or the scorer, and no results from earlier agent iterations.
+3. **Rerun only `claude_agent` seeds 0–2** at the 300,023,808-token budget with:
+   `--extra_decision_fracs 0.03,0.97 --final_review --lr_prior --probe_min_frac 0.08`.
+   - Run them as one Slurm array of 3 single-GPU tasks (about 48 min each).
+   - **Before the run:**
+     - Archive the current agent artifacts (`results/{decisions,runs,agent_raw}/claude_agent_*`, `analysis.json`, `final_runs.json`) into `results/archive_iter3_agent/`, which already holds the iteration-3 checkpoints. The harness deletes the decision logs at start.
+     - Take md5 sums of the non-agent checkpoints.
+   - **After the run:**
+     - Check the non-agent md5 sums again.
+     - Rebuild `results/final_runs.json` and `results/analysis.json` with `src/build_manifest.py`.
+4. **Compute.**
+   - Read `.claude/skills/dsi-slurm-native/SKILL.md` and follow it. Submit with `sbatch` from the workspace, and write Slurm logs and `job.json` under `dsi-slurm-artifacts/<JOB_ID>/`.
+   - Reuse `scripts/run_agent_rerun.sbatch` and its CPATH/uv-Python fix for `torch.compile`. If `.pyhdr/` is missing, recreate it with `PATH=~/.local/bin:$PATH uv python install 3.12.16 --install-dir $PWD/.pyhdr`. That step is a download only, so it is fine on the login node.
+   - Do not run training, probes, smoke tests or evals on the login node. `python -m py_compile` is allowed.
+   - If Slurm is unavailable, stop and report the blocker. Do not switch backends.
+5. **Pre-declaration.** This rerun is the primary configuration.
+   - Do not mix seeds across iterations and do not select seeds by validation.
+   - Report each seed's 3% choice honestly, including a seed that keeps 6e-4.
 
 ## Keep fixed
 - Do not rerun resource finding.
 - Do not modify scoring/interface.md.
 - Do not read or modify hidden scoring files.
 - Keep the research question fixed.
-- Keep fixed:
-  - the 300,023,808-token budget and full token accounting;
-  - the GPT-2-small model and data order per seed;
-  - the transferred start recipe;
-  - the `--lr_prior` block, the 3% decision and the 10% cadence;
-  - the Sonnet agent model.
-- Keep the frozen, static, rule, random and `claude_c05` runs and checkpoints untouched (do not retrain them).
-- DSI Slurm native backend only. If the `claude` CLI is unavailable on compute nodes (the sbatch already checks for this), report it as a blocker. Do not switch backends.
+- Keep the frozen, static (`adamw_wsd_lr1.5e-3`), rule, random and `claude_c05` runs and checkpoints untouched (md5-checked).
+- Keep the per-run budget at 9156 × 32 × 1024 = 300,023,808 tokens, with any probe tokens still charged to it.
+- Keep the agent model (`claude-sonnet-5-5`), the action space, `--lr_prior`, `--final_review`, and the decisions at 3%, every 10% and 97%.
+- Keep `branch_probe` available from 10% to 97%.
 
 ## Expected artifacts to update
-- `src/harness.py` (the `--final_review` flag and the pre-computed finalization evidence)
-- `src/controllers.py` (the finalization prompt block and the attribution sentence)
-- `scripts/runs_agent_rerun.txt` (new flags), plus the sbatch submission record under `dsi-slurm-artifacts/<JOB_ID>/`
-- `results/archive_iter2_agent/` (backup of the current primary-agent artifacts)
-- `results/runs/`, `results/decisions/`, `results/agent_raw/` and `results/ckpt/` for `claude_agent_gpt2_small_s{0,1,2}`
-- `results/final_runs.json`, `results/analysis.json`, `figures/curves_seed0.png`
-- `REPORT.md` (iteration-3 section: the design change, agent behaviour at the finalization decision, validation preview only), `planning.md` (design note)
+- `src/harness.py`: the flag-gated `--probe_min_frac` and the refusal path.
+- `src/controllers.py`: the flag-gated tool-list and PROBE AVAILABILITY text.
+- `scripts/run_agent_rerun.sbatch` (new flag) and `dsi-slurm-artifacts/<JOB_ID>/`.
+- `results/ckpt/claude_agent_gpt2_small_s{0,1,2}.pt`, `results/decisions/claude_agent_*.jsonl`, `results/runs/claude_agent_*.json`, `results/agent_raw/claude_agent_*.jsonl`.
+- `results/archive_iter3_agent/`: the previous agent artifacts and the md5 lists.
+- `results/final_runs.json` and `results/analysis.json`.
+- `REPORT.md` and `planning.md`: add an iteration note covering:
+  - the diagnosis, including the rejected cooldown attempt;
+  - the change;
+  - each seed's actions;
+  - validation-only statistics, with the scorer as the authority.
 
 ## Success expectation
-- **agent_nondefault_action_fraction.** The denominator becomes 33 Claude-CLI decisions. The early pattern seen so far (about 5 non-default actions) plus at least 2 seeds taking a substantive finalization action gives 7/33 ≈ 0.21 or more. That clears the 0.2 target, which was the bottleneck. The finalization block shows the agent concrete, evaluated alternatives, so non-default actions there should be justified by evidence rather than forced.
-- **gain_over_best_static / gain_over_frozen.** These should hold or improve slightly. Decaying the floor toward 0 over the last stretch, and choosing EMA or averaged weights only when the validation evidence favours them, does not raise loss in expectation.
-- **Main risk.** The rerun resamples Claude's earlier decisions, and `gain_over_best_static` has only about 0.002 of margin. A less aggressive LR choice on a new seed could erode it. The early-phase prompt and evidence are unchanged, so the iteration-2 behaviour (LR ≈ 1e-3, decay at 50–65%) is expected to recur.
-- **compute_budget_ratio and min_token_budget.** These stay at 1.0 and 300,023,808 respectively, because the forward-only evaluations are not training tokens.
+- **gain_over_best_static** (parent 0.0084). This is the main target.
+  - Without probing, the agent decided from the prior: in iteration 2 all three seeds raised the LR (seed 2 probed first and settled on 1.0e-3), and in iteration 3 both seeds that did not probe raised it to 1.0–1.2e-3.
+  - The seeds that raised the LR (to ≥ 1e-3 with an earlier decay) reached test gains of about +0.011 to +0.019 over static.
+  - Seed 1 would also keep its full 9156 main-trajectory steps instead of losing about 240 to the probe.
+  - Bringing seed 1 into that regime should raise the mean and narrow the spread.
+- **gain_over_frozen** (0.0305) should hold or rise, for the same reason.
+- **agent_nondefault_action_fraction** (0.27) should hold or rise slightly, since a `set_lr` at 3% is a non-default decision. The finalization decision at 97% still usually adds one non-default action per seed.
+- **compute_budget_ratio** (1.0) and **min_token_budget** (300,023,808) are unchanged.
+- **Risks.**
+  - With n = 3 the rerun resamples all choices, so seeds 0 and 2 could decide differently, for example their decay timing.
+  - An agent might still keep 6e-4 because of the low-LR archived sweep in the prior block.
+  - Report any regression as is.
 
 
 
@@ -201,10 +200,25 @@ _by comment_handler@472afdb_
 
 The archived 6.5M-token LR sweep (results/archive_6M) favours LOW LR (6e-4 best for WSD, 3e-4/6e-4 for cosine), not high LR; the old REPORT claimed otherwise. 300M runs on A100 take ~42 min; a 60-min session fits only one 300M wave. Back up agent decision logs before rerunning: the harness deletes them at start.
 
-### T3 - insight [src/controllers.py, src/harness.py]
-_by comment_handler@472afdb_
+### T4 - design [src/controllers.py, src/harness.py]
+_by comment_handler@4721bba_
 
-Iter-2 result (job 2343499): with the 3% decision and --lr_prior, the agent set LR to 1.0-1.1e-3 and decay to 50-65% (floor 0.02). Validation gain over static went to +0.0033 (3/3 seeds), but nondefault fraction FELL to 5/30=0.167: the agent dropped its end-of-run final-weights ops, and seed 2 merged LR+decay into one compound. To raise the fraction without hurting loss, give it reasons for separate decisions (e.g. a min_lr->0 option near the end, an explicit final-weights decision), not more of the same cadence.
+Iter-3 (job 2343539): --final_review + --extra_decision_fracs 0.03,0.97 adds a flag-gated 97% finalization decision with pre-computed forward-only EMA / avg-of-snapshot evals. avg_last_k at the end averages END weights with the k latest snapshots (the 97% one is 3% stale); eval_avg_prev(k) excludes the just-taken snapshot to mirror that. Branch probes are refused past 97% budget. The whiteboard CLI needs PYTHONPATH=/net/spaces/scratch/chenhao/NeuriCo/src.
+
+### T5 - insight [src/controllers.py]
+_by comment_handler@4721bba_
+
+Iter-3 result (job 2343539): the 97% finalization block made all 3 seeds choose EMA (nondefault 9/33=0.27, no compounds). On the final val set EMA vs last is only ±0.0007, so it is neutral, not a gain. Validation variance now comes from the 3% LR choice: seed 1 ran a 120-step probe, the control won, and it kept 6e-4 (val -0.0086 vs static). Short LR probes at 3% mislead; consider a horizon note or an LR revisit at 10%.
+
+### T6 - pitfall [scripts/run_agent_rerun.sbatch]
+_by comment_handler@a712f20_
+
+The git-ignored .pyhdr/ (Python headers for torch.compile, referenced by CPATH in scripts/run_agent_rerun.sbatch) can vanish between iterations. Recreate with: PATH=~/.local/bin:$PATH uv python install 3.12.16 --install-dir $PWD/.pyhdr (download only, OK on login node).
+
+### T7 - insight [src/controllers.py, src/harness.py]
+_by comment_handler@a712f20_
+
+Iter-4 (job 2343576): --probe_cooldown_frac 0.3 (last 30% of each branch_probe anneals to 0) cut the low-LR probe advantage by ~1/3 but never flipped it. Annealed gaps were +0.09/+0.13/+0.20 for 1.2e-3 vs 6e-4 and 2e-3 vs 1e-3 at 120 steps. The agent trusted them, and seed 1 kept 6e-4 plus 5% probe overhead. Val gain vs static: +0.006 -> -0.002. Do not expect any affordable in-run probe to rank peak LR at this scale; try horizon-extrapolation guidance or no probe at 3%.
 
 --- END UNTRUSTED TIPS ---------------------------------------
 

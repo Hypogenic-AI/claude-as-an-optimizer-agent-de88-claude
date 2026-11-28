@@ -6,7 +6,16 @@
 > design and protocol, and reports behaviour from the decision logs. The only loss numbers here are **validation-split**
 > statistics the harness logged (`results/analysis.json`); held-out test results come only from the scorer and are authoritative.
 
-> **Iteration 3 (this version).** The three primary `claude_agent` seeds were rerun again (Slurm array 2343539) with one
+> **Iteration 5 (this version).** The three primary `claude_agent` seeds were rerun once more (Slurm array 2343620) with
+> one agent-only change on top of iteration 3. `branch_probe` is unavailable at decisions below 8% progress
+> (`--probe_min_frac 0.08`), so it is disabled only at the 3% decision. At that decision the probe is removed from the
+> prompt's tool list, and one neutral "PROBE AVAILABILITY" sentence explains why. Everything else is identical to
+> iteration 3: `--extra_decision_fracs 0.03,0.97 --final_review --lr_prior`, the action space, the model and the budget.
+> The iteration-3 agent artifacts are in `results/archive_iter3_agent/`. The non-agent checkpoints have identical md5 sums
+> before and after the run. An intermediate attempt (iteration 4, job 2343576) ended each probe with a 30% anneal. It was
+> rejected and its code is not on this branch. See Sections 5.0 and 8.
+>
+> **Iteration 3.** The three primary `claude_agent` seeds were rerun again (Slurm array 2343539) with one
 > agent-only change on top of iteration 2. A late **finalization decision at 97%** of the budget was added
 > (`--extra_decision_fracs 0.03,0.97`, 11 decisions per seed). At that decision only, `--final_review` makes the harness
 > pre-compute free, forward-only evaluations: the current weights, the EMA weights, and averages with the previous 1 and 2
@@ -128,7 +137,8 @@ differences on the validation split, with their mean, a 95% t-interval, and a on
 - GPUs: A100 80GB PCIe nodes (j005-ds, h002, j004-ds) and H200 nodes (o001), one GPU per run.
 - Wall time: about 46 min per run.
 - Slurm logs: `dsi-slurm-artifacts/2343418/` (all 12 iteration-1 runs) and `dsi-slurm-artifacts/2343499/` (iteration-2
-  agent rerun: 3 × A100 80GB, nodes j004-ds/j005-ds, 44–50 min each). The first array, `2343406`, failed at compile time because the system Python had no
+  agent rerun: 3 × A100 80GB, nodes j004-ds/j005-ds, 44–50 min each), `dsi-slurm-artifacts/2343620/` (iteration-5 agent
+  rerun: 3 × A100 80GB, node j004-ds, 40 min each). The first array, `2343406`, failed at compile time because the system Python had no
   `Python.h`; it was fixed by pointing `CPATH` at the headers of a uv-installed CPython 3.12.
 
 ## 5. Results
@@ -137,7 +147,60 @@ agent tokens and wall time), and `figures/curves_seed0.png` (training-loss and a
 
 Agent behaviour (qualitative, from `results/decisions/`): see Section 5.1.
 
-### 5.0 Iteration 3 (current primary `claude_agent`, 3 seeds × 11 decisions, job 2343539)
+### 5.0 Iteration 5 (current primary `claude_agent`, 3 seeds × 11 decisions, job 2343620)
+**Diagnosis.** In iteration 3, the spread across seeds came from the peak-LR choice at the 3% decision.
+- Seeds 0 and 2 raised the LR without probing.
+- Seed 1 ran a 120-step probe ({} vs 1.2e-3). The control won on validation, so the seed kept 6e-4 and fell behind static.
+  Seed 2's 150-step probe in iteration 2 had also favoured the control.
+- The rejected iteration-4 attempt made each probe end with a 30% anneal (`--probe_cooldown_frac 0.3`). This cut the
+  probes' low-LR advantage by about one third but never reversed the ranking (+0.09 to +0.20 at 120 steps). Seed 1 again
+  kept 6e-4, and the probes cost about 5% of the budget.
+- Conclusion: no affordable in-run probe ranks the peak LR correctly right after warmup at this horizon.
+
+**Change.** A new harness flag, `--probe_min_frac F` (default 0, which keeps the old behaviour), makes `branch_probe`
+unavailable at any decision whose progress is below F. Here F = 0.08.
+- If the agent requests a probe anyway, the request is refused. No tokens are charged, a `probe_refused` note goes into
+  the tool results and memory, and the probe is not counted in `tools_used`.
+- While the probe is unavailable, the controller shows the EVIDENCE TOOLS list without the `branch_probe` entry
+  (`TOOLS_DOC_NOPROBE`). It also adds one sentence: probes start at the 10% decision, because probes of a few hundred
+  constant-LR steps right after warmup favour lower peak LRs and do not predict end-of-run loss at this horizon.
+- The `--lr_prior` block is unchanged. No action, no static/test/scorer number and no earlier-iteration result was added.
+
+**What ran.** All 3 tasks COMPLETED on A100-80GB GPUs (node j004-ds, 40 min each). Every run processed exactly
+300,023,808 tokens with 9156 main-trajectory steps (no probe overhead). Every decision line has
+`agent_backend: "claude_cli"`, and there were no CLI errors.
+
+| seed | non-default decisions (progress → action) |
+|---|---|
+| 0 | 3% `set_lr` 1.1e-3; 40% `start_decay` at 65% (linear, floor 0.02); 97% `set_final_weights` ema |
+| 1 | 3% `set_lr` 1.1e-3; 50% `start_decay` at 60% (linear, floor 0); 97% `set_final_weights` ema |
+| 2 | 3% `set_lr` 1.1e-3; 40% `start_decay` at 60% (linear, floor 0.02); 97% `set_final_weights` ema |
+
+- **At 3%, every seed raised the peak LR to 1.1e-3.** No seed asked for a probe, so the refusal path was never triggered.
+  The rationales call 1.1e-3 "the low end of common small-batch practice" and plan to revisit at 10%. No seed kept 6e-4.
+- **No probes at any decision.** Probes were available from 10% to 97%, but at 10% all seeds chose "continue". Their
+  reasons were that a probe would cost about 2–3% of the budget and that a short probe says little about which LR is best
+  over the full horizon.
+- **Decay timing.** Each seed moved the decay start earlier, to 60–65% (at the 40% or 50% decision), with a linear shape
+  and a floor of 0.02 or 0. There were no rollbacks, compound actions, or wd/clip/batch/beta2 changes.
+- **Finalization at 97%.** Every seed chose EMA. On the decision validation split, EMA beat the current weights by
+  0.007–0.012, and averages with older snapshots were worse. On the final validation set, the EMA weights minus the last
+  weights were −0.0009 (s0), −0.0002 (s1) and −0.0007 (s2), which is small.
+- **Non-default decisions: 9 of 33 (0.27)**, the same as iteration 3.
+
+Validation-split paired comparison (`results/analysis.json`; n = 3; other − agent, > 0 means the agent is lower; not the held-out test):
+
+| comparison | s0, s1, s2 | mean | 95% t-CI | p |
+|---|---|---|---|---|
+| vs frozen | +0.0405, +0.0282, +0.0343 | +0.0344 | [+0.019, +0.050] | 0.011 |
+| vs static `adamw_wsd_lr1.5e-3` | +0.0115, +0.0085, +0.0147 | +0.0116 | [+0.004, +0.019] | 0.023 |
+
+Compared with iteration 3 (vs static: +0.0075, −0.0086, +0.0193; mean +0.0061), seed 1 moved from behind the static arm to
+ahead of it. The spread across seeds narrowed, because all three seeds now make essentially the same choices. The held-out
+test scores from the external scorer are authoritative; these validation numbers are only a preview. This rerun is the
+pre-declared primary configuration. No seeds were mixed across iterations and no seed was selected by validation.
+
+### 5.0b Iteration 3 (archived in `results/archive_iter3_agent/`, 3 seeds × 11 decisions, job 2343539)
 All 3 tasks COMPLETED on A100-80GB GPUs (47–49 min each). Every run processed exactly 300,023,808 tokens, including
 seed 1's probe. Every decision line has `agent_backend: "claude_cli"`, and there were no CLI errors.
 
@@ -261,6 +324,13 @@ the held-out test is for the scorer to decide.
 - **Session time.** The 300M-token runs (about 46 min each) pushed the session past its 60-min limit.
 
 ## 8. Conclusions and next steps
+**Iteration 5.** Removing the probe from the 3% decision, with an honest one-sentence reason, made the early peak-LR choice
+consistent: all three seeds set 1.1e-3 from the prior block, kept their full 9156 main steps, moved the decay to 60–65%,
+and finished with EMA weights. On validation the agent is now ahead of the static WSD arm on 3/3 seeds (mean +0.0116,
+95% CI excludes 0) and ahead of frozen on 3/3 (mean +0.034). The held-out test scores from the scorer are authoritative.
+There is a trade-off: the agent now uses no budgeted evidence tool at all. Its value comes from the prior-informed LR
+increase and the decay timing, not from in-run experimentation.
+
 **Iteration 3.** Adding a real late finalization decision, with pre-computed end-of-run evidence, made the agent act at
 the end on every seed (EMA final weights, 3/3). Changes were issued as separate decisions, and the non-default fraction rose
 to 9/33. On the larger final validation set, the EMA choice itself is roughly neutral (within ±0.0007). Validation loss is
