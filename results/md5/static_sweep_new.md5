@@ -1,0 +1,12 @@
+b3bd041f97f6b85ad1f64b66728d4f5a  results/ckpt/adamw_wsd_lr1.0e-3_gpt2_small_s0.pt
+76dd57defcc4301432b49c3e193daeed  results/ckpt/adamw_wsd_lr1.0e-3_gpt2_small_s1.pt
+3d96c5f60e6efafac8d390bb47f7cb1f  results/ckpt/adamw_wsd_lr1.0e-3_gpt2_small_s2.pt
+451911095a19802adfa3efec08b60f2b  results/ckpt/adamw_wsd_lr1.0e-3_gpt2_small_s3.pt
+0930fbbfccc8290f4eabec05df34e5b0  results/ckpt/adamw_wsd_lr1.0e-3_gpt2_small_s4.pt
+96ecf0f401168173e98cbdf7f1386d1d  results/ckpt/adamw_wsd_lr1.0e-3_gpt2_small_s5.pt
+3f4d22bb573528ab6ce6634b7fcc368b  results/ckpt/adamw_wsd_lr2.0e-3_gpt2_small_s0.pt
+82ba28273827bde00216585b44539e59  results/ckpt/adamw_wsd_lr2.0e-3_gpt2_small_s1.pt
+16f3952be3a09ee9f2bb533925d89f70  results/ckpt/adamw_wsd_lr2.0e-3_gpt2_small_s2.pt
+ce024d415d0945671df816a6b268cfda  results/ckpt/adamw_wsd_lr2.0e-3_gpt2_small_s3.pt
+15b0fab7b3097f88d8fc997408e2aacf  results/ckpt/adamw_wsd_lr2.0e-3_gpt2_small_s4.pt
+8e521d3c698a276de7445140fea673a7  results/ckpt/adamw_wsd_lr2.0e-3_gpt2_small_s5.pt

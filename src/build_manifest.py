@@ -41,6 +41,17 @@ for other in by:
     ci = stats.t.interval(0.95, len(d) - 1, loc=d.mean(), scale=stats.sem(d)) if d.std() > 0 else (d.mean(), d.mean())
     an["paired"][other] = dict(seeds=s, gain_mean=float(d.mean()), ci95=[float(ci[0]), float(ci[1])],
                                p_ttest=float(stats.ttest_1samp(d, 0).pvalue), per_seed=d.tolist())
+# Iteration 12: full-budget static LR sweep. Every static arm (adamw_wsd_lr{1.0,1.5,2.0}e-3) is in the manifest regardless of
+# loss; the best static arm is named here on VALIDATION only. The external scorer picks the best static arm on held-out test,
+# and that choice is authoritative.
+statics = sorted(a for a in by if any(r["arm"] == a and r["arm_type"] == "static" for r in runs))
+if statics:
+    best = min(statics, key=lambda a: an["arms"][a]["mean"])
+    an["static_sweep"] = dict(arms=statics, best_static_on_val=best,
+                              val_mean={a: an["arms"][a]["mean"] for a in statics},
+                              agent_gain_vs_each_static={a: an["paired"].get(a, {}).get("gain_mean") for a in statics},
+                              agent_gain_vs_best_static_val=an["paired"].get(best, {}),
+                              note="validation split only; the scorer selects the best static arm on held-out test (authoritative)")
 # decision / tool statistics per controller arm
 an["decisions"] = {}
 for r in runs:

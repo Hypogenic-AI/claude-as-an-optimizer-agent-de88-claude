@@ -212,3 +212,25 @@ decision log now records them.
   j004-ds excluded.
 - Outcome (validation, n = 6 all live Opus): +0.0074 [0.002, 0.013] vs static (5/6 seeds; s2 chose 1.5e-3 and lost by
   0.0016), +0.0336 [0.024, 0.043] vs frozen, 18/66 non-default. All md5/provenance checks pass.
+
+## Iteration 12 design note (full-budget static LR sweep; array 2344517)
+- Why: `scoring/interface.md` defines the static arm as "a static recipe tuned at the full budget", but up to iteration 11
+  only one untuned static recipe (`adamw_wsd_lr1.5e-3`) existed. This iteration makes the static arm a 3-point full-budget
+  peak-LR sweep. It is a baseline-validity change, not an agent change.
+- Change: 2 new static arms, `adamw_wsd_lr1.0e-3` (peak_lr 0.001) and `adamw_wsd_lr2.0e-3` (peak_lr 0.002), seeds 0-5,
+  otherwise byte-identical to the existing static lines (wd 0.1, clip 1.0, warmup 200, WSD linear decay from 60% to 0, same
+  batch, 9156 steps = 300,023,808 tokens, same per-seed data order). Run list `scripts/runs_static_sweep.txt` (12 lines),
+  sbatch `scripts/run_static_sweep.sbatch` (copy of run_seeds345.sbatch without the claude-CLI check; A40/L40S and j004-ds
+  excluded; 1h45).
+- Unchanged: agent, frozen, rule, random and claude_c05 arms (checkpoints, decision logs, run JSONs); no Claude calls.
+- Pre-declared: every new run enters the manifest whatever its loss; no reruns on loss and no dropped seeds; one
+  infrastructure resubmit allowed (logged). `results/analysis.json` names the best static arm on validation
+  (`static_sweep.best_static_on_val`); the scorer picks the best static arm on held-out test, and that is authoritative.
+- Integrity: md5 of all 21 pre-existing checkpoints before/after (`results/md5/static_sweep_{before,after}.md5`); Claude
+  checkpoints re-checked against `opus_s012_new.md5` (s0-2, c05) and `opus_live_after.md5` (s3-5).
+- Outcome (validation; array 2344517, 12/12 COMPLETED first try, md5 checks pass): static mean val 1.0e-3 = 3.8703,
+  1.5e-3 = 3.8838, 2.0e-3 = 3.8580 (best on val; best on 5/6 seeds). Agent vs best static (2.0e-3): -0.0183
+  [-0.039, +0.003] (agent worse on 5/6); vs 1.0e-3: -0.0060; vs 1.5e-3: +0.0074; vs frozen: +0.0336 (unchanged).
+  The LR response is non-monotone (1.5e-3 worst on every seed), and the best LR is the edge of the sweep. The earlier "gain
+  over best static" was a gain over the worst swept LR. Reported as observed; no rerun or re-tuning.
+- Remaining limitations: decay fraction/floor not swept; LR not bracketed above 2e-3; Muon/Lion not run.

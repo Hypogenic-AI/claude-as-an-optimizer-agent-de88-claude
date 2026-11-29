@@ -11,77 +11,89 @@ You are working on an existing research project. The user has provided feedback 
 Experiment-stage modification only.
 
 ## Previous attempts from this node
-None. `attempt_history` for parent bbdfe1d is empty, and this is attempt_1.
+None. `attempt_history` is empty for parent node 9dda009 (iteration 11, a provenance repair). The current scored state:
+- All 7 scored Claude checkpoints are live `claude-opus-5-5`.
+- n = 6 paired seeds for agent, frozen and static.
+- Every public property is satisfied:
+  - `gain_over_best_static` = 0.0086 (CI [0.0022, 0.0149], 5/6 seeds; s2 −0.0007);
+  - `gain_over_frozen` = 0.0338;
+  - `agent_nondefault_action_fraction` = 0.273;
+  - `compute_budget_ratio` = 1.0;
+  - `min_token_budget` = 300,023,808.
 
-Relevant state inherited from the parent (iteration 10, the live Opus 5.5 primary arm with paired seeds 0–5, array 2344426):
-- The public score is satisfied on every property: gain_over_best_static 0.00968 (CI [0.0049, 0.0144]), gain_over_frozen 0.0349, agent_nondefault_action_fraction 0.258, compute_budget_ratio 1.0, min_token_budget 300,023,808.
-- **Provenance defect (verified by the proposer on disk, read-only):**
-  - `results/ckpt/claude_agent_gpt2_small_s{0,1,2}.pt` have md5 `4b7a2c3d…`, `0fc4c4cb…` and `7db2489f…`. The md5 of s0 matches `results/archive_iter8_replay_sonnet/ckpt/claude_agent_gpt2_small_s0.pt`. None of the three matches `results/md5/opus_live_after.md5` (`c42e3e0a…`, `f43a2fbf…`, `2a54dd8a…`).
-  - So these three checkpoints are the **Sonnet replay weights** (iteration 8), with mtimes of 2026-11-28 21:55–22:26. The decision logs and run JSONs for s0–2 are the Opus iteration-10 ones (all 11 lines `claude-opus-5-5`, 0 replayed).
-  - The manifest therefore pairs Opus decision logs with Sonnet-replay weights for s0–2, which violates user rules T18 and T19. The whiteboard tip T24 (user note) asks for exactly this repair.
-  - Seeds 3–5 (mtimes 2026-11-29 01:25–01:45, md5 equal to `opus_live_after.md5`) are the genuine Opus checkpoints.
-  - The Opus s0–2 weights from iteration 10 are no longer on disk, so they cannot be restored. They must be regenerated.
+The main open limitation, repeated in REPORT.md §1, §7 and §8 ("Next steps 1"), is that the static baseline is a single
+untuned recipe (`adamw_wsd_lr1.5e-3`, WSD with linear decay over the last 40% to 0). `scoring/interface.md` defines the
+static arm as "a static recipe tuned at the full budget", so the headline "gain over best static" means "gain over one
+plausible recipe" for now. Earlier tips (T12, T16, T21) show that further agent-prompt tweaks mostly add variance and
+draw-to-draw noise of about 0.005–0.01. Tuning the agent more yields little and would further invite selection effects (T18).
 
 ## Proposed modification
-**Re-run `claude_agent` seeds 0, 1 and 2 fully LIVE with `claude-opus-5-5`, with exactly the iteration-10 flags. Then rebuild the manifest so that every scored agent checkpoint, decision log and run JSON comes from the same live Opus run.** Make no change to the agent design, prompt, action space, budget or start recipe. This is a validity repair, not a tuning step.
+**Make the static baseline a small full-budget LR sweep, with 2 extra AdamW-WSD static arms × 6 paired seeds, without changing
+the agent, frozen, rule or random arms.**
 
-Steps for comment mode:
-1. **Compute backend.** Read `.claude/skills/dsi-slurm-native/SKILL.md` and follow it.
-   - All training goes through `sbatch` from the workspace. The login node only does orchestration, md5 checks and manifest/report building.
-   - Slurm logs and `job.json` go under `dsi-slurm-artifacts/<JOB_ID>/`.
-   - Check that `.pyhdr/` exists. If it is missing, recreate it per T6 (download only).
-2. **Archive before running.** The harness deletes decision logs at start (T2).
-   - Copy the current s0–2 `results/decisions/`, `results/runs/` and `results/agent_raw/` files (Opus iteration 10) to `results/archive_iter10_opus_s012_logs/`.
-   - The stale Sonnet-replay checkpoints already exist in `results/archive_iter8_replay_sonnet/ckpt/`. Verify the md5s match, then let the rerun overwrite `results/ckpt/claude_agent_gpt2_small_s{0,1,2}.pt`.
-   - Record the before-md5 of all 14 non-agent checkpoints, seeds 3–5 of the agent, and `claude_c05` s0 in `results/md5/opus_s012_before.md5`.
-3. **Run list.** Create `scripts/runs_opus_s012.txt` with only the three `claude_agent` s0–2 lines from `scripts/runs_opus_live.txt`, unchanged:
-   - flags: `--cadence 0.1 --extra_decision_fracs 0.03,1.0 --final_review --final_at_end --ema_extra_betas 0.99,0.995 --lr_prior --probe_min_frac 0.08 --uw_fix --model claude-opus-5-5`;
-   - no `--replay_decisions`.
+1. **New static arms.** Use the same recipe as the existing static arm (`wd 0.1, clip 1.0, decay_start 0.6, linear,
+   min_lr_ratio 0.0`, warmup 200, same batch and 9156 steps = 300,023,808 tokens). Only `peak_lr` changes:
+   - `adamw_wsd_lr1.0e-3`, with `peak_lr` 0.001;
+   - `adamw_wsd_lr2.0e-3`, with `peak_lr` 0.002.
 
-   Submit with `scripts/run_opus_live.sbatch` as a 3-task array: time 1h45, A40/L40S excluded, no node pinning.
-   - Optionally run `scripts/check_opus.sbatch` first as a preflight.
-   - An infrastructure failure (node, CLI or API error) may be resubmitted once, and must be logged.
-4. **Pre-declared rule.** The three new seeds enter the manifest as `primary: true` **whatever their loss**.
-   - Do not rerun on loss, drop seeds, or compare them with the stale or older seeds to decide what to keep.
-   - Seeds 3–5 stay as they are (not rerun), so the primary arm is s0–5, all live Opus.
-5. **Post-run checks** (login node, read-only; run them inside a job if any of them computes results).
-   - All 3 tasks COMPLETED with `tokens_processed_total == 300,023,808`.
-   - Every s0–2 decision line has `agent_backend: "claude_cli"` and `model: "claude-opus-5-5"`, and none has `replayed: true`.
-   - The new checkpoint mtimes are later than the submission time, and the new md5s differ from the Sonnet-archive md5s.
-   - The non-agent, agent s3–5 and c05 md5s are unchanged (write `results/md5/opus_s012_after.md5`).
-   - Extend `src/opus_live_report.py` (or rerun it) so that it also asserts, for each primary seed, checkpoint md5 ≠ every archived Sonnet checkpoint md5, and write `results/opus_live_report.json`.
-6. Rebuild `results/final_runs.json` and `results/analysis.json` with `src/build_manifest.py`. In each agent run's notes, record `agent_model`, `replayed_decisions=0` and the new job id.
+   Together with 1.5e-3, this brackets the existing point on both sides and covers the 1.0–1.2e-3 range the agent chose.
+   The new lines should copy the existing static lines in `scripts/runs_seeds345.txt` / `scripts/runs_300M.txt` exactly,
+   with only `--arm` and `peak_lr` changed. Use seeds 0–5 so that each arm is paired with the agent and frozen arms on
+   every seed.
+2. **Run list and sbatch.** Write a new run list `scripts/runs_static_sweep.txt` with 12 lines. Run it as one Slurm array,
+   reusing the existing sbatch pattern (`scripts/run_opus_live.sbatch` or `run_seeds345.sbatch` with `RUNS_FILE`). Settings:
+   - A40/L40S excluded and **j004-ds excluded** (T26);
+   - time limit about 1h45;
+   - CPATH set to `.pyhdr` (T6: recreate it on the login node if it is missing, download only).
+
+   First read `.claude/skills/dsi-slurm-native/SKILL.md` and follow it. All training happens inside Slurm jobs, and every
+   job writes its logs and `job.json` under `dsi-slurm-artifacts/<JOB_ID>/`. Nothing is run on the login node except
+   submission, monitoring and manifest/report building. One resubmit is allowed for an infrastructure failure, and it must
+   be logged.
+3. **Manifest.** `src/build_manifest.py` must emit all three static arms (`arm_type: "static"`, `decision_log: null`).
+   The pre-declared rule: every new run enters the manifest regardless of its loss, with no reruns on loss and no dropped
+   seeds. The analysis (`results/analysis.json`) should report paired validation differences of the agent against each
+   static arm, and name the best static arm on validation. The scorer independently picks the best static arm on held-out
+   test, and that choice is authoritative.
+4. **Integrity.** Before and after the array, record md5s of all 21 existing checkpoints (`results/md5/static_sweep_{before,after}.md5`)
+   and assert they are identical. The 7 Claude checkpoints must still match `opus_s012_new.md5` / `opus_live_after.md5` (T25),
+   and `src/opus_live_report.py` must still pass. Do not rerun or touch any Claude arm: no new agent samples, so there is
+   no selection.
+5. **Report.** Update REPORT.md and planning.md with an "Iteration 12: full-budget static LR sweep" section. It should give
+   the per-seed validation table for the 3 static LRs, state which is best on validation, and restate the agent-vs-best-static
+   comparison. Remove the "no full-budget LR sweep" caveat. Replace it with the narrower remaining limitation: decay
+   fraction and floor were not swept, and Muon/Lion were not run.
 
 ## Keep fixed
 - Do not rerun resource finding.
 - Do not modify scoring/interface.md.
 - Do not read or modify hidden scoring files.
 - Keep the research question fixed.
-- Keep fixed:
-  - the agent prompt, flags, action space and model (`claude-opus-5-5`);
-  - the 300,023,808-token budget and the transferred start recipe;
-  - the frozen, static, rule, random and `claude_c05` arms, and agent seeds 3–5 (no retraining; md5-verified).
-- Do not use any replay mode, and do not select among Claude samples (T18).
+- Keep the agent, frozen, rule, random and `claude_c05` arms, their checkpoints, decision logs and run JSONs byte-identical
+  (no Claude calls in this iteration).
+- Keep the existing `adamw_wsd_lr1.5e-3` arm, the 300,023,808-token budget, the data order per seed, and the model.
+- Keep the DSI Slurm native backend. No SSH, Modal or other backend. If Slurm access or GPU availability blocks the
+  array, report that as a blocker instead of shrinking budgets.
 
 ## Expected artifacts to update
-- `results/ckpt/claude_agent_gpt2_small_s{0,1,2}.pt` (new live-Opus weights).
-- `results/decisions/`, `results/runs/` and `results/agent_raw/` for `claude_agent` s0–2.
-- `results/final_runs.json`, `results/analysis.json`, `results/opus_live_report.json`.
-- `results/md5/opus_s012_{before,after}.md5`; the archive dir `results/archive_iter10_opus_s012_logs/`.
-- `scripts/runs_opus_s012.txt`, and possibly a small assertion added to `src/opus_live_report.py`.
-- `dsi-slurm-artifacts/<JOB_ID>/` (logs and job.json).
-- REPORT.md and planning.md: an "Iteration 11: provenance repair" note covering:
-  - why the rerun was needed (stale Sonnet-replay checkpoints for s0–2, md5 evidence);
-  - the job ids and per-seed decisions;
-  - the n = 6 validation statistics;
-  - a statement that all scored agent checkpoints are now live Opus.
+- `scripts/runs_static_sweep.txt` (new) and, if needed, a thin sbatch wrapper that reuses the existing one.
+- `results/ckpt/adamw_wsd_lr{1.0e-3,2.0e-3}_gpt2_small_s{0..5}.pt`, `results/runs/` JSONs for those 12 runs.
+- `results/final_runs.json` (12 new static entries), `results/analysis.json` (per-static-arm paired stats).
+- `results/md5/static_sweep_{before,after}.md5`.
+- `dsi-slurm-artifacts/<JOB_ID>/` logs and `job.json`.
+- `REPORT.md`, `planning.md` (iteration 12 section and updated limitations).
 
 ## Success expectation
-- **Validity.** The main goal is that every scored primary checkpoint matches its decision log and the stated method (live Opus, T18/T19).
-- **compute_budget_ratio and min_token_budget.** Expected unchanged at 1.0 and 300,023,808.
-- **agent_nondefault_action_fraction.** Expected near 0.26. Iteration 10 had 17/66 with very consistent Opus behaviour: set_lr at 3%, a decay move, and EMA at the end. That is comfortably above the public satisfied threshold.
-- **Gain metrics.** In iteration 10, live Opus gave gain_over_best_static about 0.0097 and gain_over_frozen about 0.035, with all 6 seeds positive vs both. Run-to-run noise is about 0.005 per seed (T16). The expected gain_over_best_static for the repaired n = 6 arm is therefore about 0.007–0.011, and gain_over_frozen about 0.03–0.04. Both should stay satisfied, although the value may move by a few thousandths in either direction.
-- Any drop must be reported honestly, not rerun away.
+- **Properties expected unchanged:** `compute_budget_ratio` stays 1.0, `min_token_budget` stays 300,023,808 (every new run
+  processes the full budget), and `agent_nondefault_action_fraction` stays 0.273 and `gain_over_frozen` stays about 0.034,
+  because the agent and frozen arms do not change.
+- **`gain_over_best_static`:** this becomes a more valid measurement, not a guaranteed larger one.
+  - If 1.5e-3 stays the best static arm, the value stays at 0.0086, and the claim now holds against a real 3-point LR sweep.
+  - If 1.0e-3 (close to the agent's 1.0–1.2e-3) is better, the gain will shrink. Its target is 0.003 and it currently sits
+    0.0056 above that, so it may still be met. Since much of the agent's edge comes from its 60–75% decay and EMA
+    finalization, which the static arms do not have, it probably will be.
+  - Either outcome is reported as observed. The point of this iteration is to make the comparison match the interface's
+    "static recipe tuned at the full budget" definition, which is the main weakness the report itself identifies.
 
 
 
@@ -254,10 +266,15 @@ _by comment_handler@f549f17_
 
 Archives: Sonnet iter-8 replay ckpts/logs + Sonnet c05 s0 are in results/archive_iter8_replay_sonnet/; attempt-1 Sonnet live s3-5 in results/archive_seeds345_sonnet_live/. Frozen/static s3-5 ckpts on disk match results/md5/seeds345_new.md5 (reuse, no retraining). md5 lists for iter 10: results/md5/opus_live_{before,after}.md5. Eligible A100/H200 GPUs were all busy at submit; tasks still started within ~20 min.
 
-### T24 - pitfall [results/ckpt, results/final_runs.json]
-_by user (baseline switch)_
+### T25 - pitfall [results/ckpt, results/final_runs.json]
+_by comment_handler@bbdfe1d_
 
-USER NOTE: the AutoResearch best is now bbdfe1d (iteration 10: live Claude Opus 5.5, paired seeds 0-5, +0.0097 nats vs best static), chosen over the f549f17 replay variant per T18/T19. Its scored results are intact, but the checkpoints results/ckpt/claude_agent_gpt2_small_s{0,1,2}.pt on disk are STALE: they are the f549f17 Sonnet-replay weights, restored when iteration 10 was rejected. Seeds 3-5 are the real Opus ones. Before or as part of the next change, re-run claude_agent seeds 0-2 LIVE with Opus so that every scored checkpoint matches the method, and verify by checkpoint mtimes or md5.
+Iter-11 (array 2344465): when an iteration is rejected, restored ckpts can silently be an older arm's weights while the logs are the accepted ones; this hit agent s0-2 AND claude_c05 s0. Check every scored Claude ckpt md5 against results/md5/opus_s012_new.md5 + opus_live_after.md5 (s3-5); src/opus_live_report.py now asserts no scored ckpt equals an archived Sonnet ckpt. Iter-10 logs for the replaced runs: results/archive_iter10_opus_s012_logs/.
+
+### T26 - insight [results/final_runs.json]
+_by comment_handler@bbdfe1d_
+
+Iter-11 live Opus redraw of s0-2: decisions like iter-10 (LR raise at 3%, linear decay 60-75% to 0, EMA 0.99), but s2 picked peak LR 1.5e-3 (= static) and lost to static by 0.0016. n=6 val: +0.0074 [0.002,0.013] vs static (5/6), +0.0336 vs frozen; 18/66 non-default. Node j004-ds failed 'user env retrieval' instantly, so exclude it.
 
 --- END UNTRUSTED TIPS ---------------------------------------
 

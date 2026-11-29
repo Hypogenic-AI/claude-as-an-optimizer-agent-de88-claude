@@ -1,11 +1,11 @@
 {
   "properties": {
     "gain_over_best_static": {
-      "value": 0.008566624174515406,
+      "value": -0.01763446753223737,
       "direction": "max",
       "target": 0.003,
-      "satisfied": true,
-      "gap": 0.005566624174515406
+      "satisfied": false,
+      "gap": -0.02063446753223737
     },
     "gain_over_frozen": {
       "value": 0.03382207453250885,
@@ -36,8 +36,8 @@
       "gap": 23808.0
     }
   },
-  "overall_satisfied": true,
-  "bottleneck": null,
+  "overall_satisfied": false,
+  "bottleneck": "gain_over_best_static",
   "eval_meta": {
     "eval_version": 2,
     "generated_by": "rule_maker",
@@ -46,12 +46,24 @@
     "primary_agent_arm": "claude_agent",
     "frozen_arm": "frozen",
     "static_arms": [
-      "adamw_wsd_lr1.5e-3"
+      "adamw_wsd_lr1.0e-3",
+      "adamw_wsd_lr1.5e-3",
+      "adamw_wsd_lr2.0e-3"
     ],
     "all_arms": [
       [
         "gpt2_small",
+        "adamw_wsd_lr1.0e-3",
+        "static"
+      ],
+      [
+        "gpt2_small",
         "adamw_wsd_lr1.5e-3",
+        "static"
+      ],
+      [
+        "gpt2_small",
+        "adamw_wsd_lr2.0e-3",
         "static"
       ],
       [
@@ -94,7 +106,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 9.5
+        "eval_seconds": 10.0
       },
       {
         "arm": "claude_agent",
@@ -136,7 +148,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.3
+        "eval_seconds": 6.4
       },
       {
         "arm": "claude_agent",
@@ -150,7 +162,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.4
+        "eval_seconds": 6.3
       },
       {
         "arm": "claude_agent",
@@ -164,7 +176,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.3
+        "eval_seconds": 6.4
       },
       {
         "arm": "frozen",
@@ -178,7 +190,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.3
+        "eval_seconds": 6.5
       },
       {
         "arm": "frozen",
@@ -192,7 +204,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.4
+        "eval_seconds": 6.5
       },
       {
         "arm": "frozen",
@@ -206,7 +218,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.4
+        "eval_seconds": 6.6
       },
       {
         "arm": "frozen",
@@ -220,7 +232,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.9
+        "eval_seconds": 6.6
       },
       {
         "arm": "frozen",
@@ -234,7 +246,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.4
+        "eval_seconds": 6.6
       },
       {
         "arm": "frozen",
@@ -248,7 +260,91 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.9
+        "eval_seconds": 6.5
+      },
+      {
+        "arm": "adamw_wsd_lr1.0e-3",
+        "arm_type": "static",
+        "seed": 0,
+        "checkpoint": "results/ckpt/adamw_wsd_lr1.0e-3_gpt2_small_s0.pt",
+        "reported_val_loss": 3.8685,
+        "test_loss": 3.8277597948908806,
+        "n_params": 124475904,
+        "causal": true,
+        "causality_leak": 0.0,
+        "finite": true,
+        "eval_tokens": 262144,
+        "eval_seconds": 6.5
+      },
+      {
+        "arm": "adamw_wsd_lr1.0e-3",
+        "arm_type": "static",
+        "seed": 1,
+        "checkpoint": "results/ckpt/adamw_wsd_lr1.0e-3_gpt2_small_s1.pt",
+        "reported_val_loss": 3.86867,
+        "test_loss": 3.828402765095234,
+        "n_params": 124475904,
+        "causal": true,
+        "causality_leak": 0.0,
+        "finite": true,
+        "eval_tokens": 262144,
+        "eval_seconds": 6.4
+      },
+      {
+        "arm": "adamw_wsd_lr1.0e-3",
+        "arm_type": "static",
+        "seed": 2,
+        "checkpoint": "results/ckpt/adamw_wsd_lr1.0e-3_gpt2_small_s2.pt",
+        "reported_val_loss": 3.867,
+        "test_loss": 3.8284653425216675,
+        "n_params": 124475904,
+        "causal": true,
+        "causality_leak": 0.0,
+        "finite": true,
+        "eval_tokens": 262144,
+        "eval_seconds": 6.4
+      },
+      {
+        "arm": "adamw_wsd_lr1.0e-3",
+        "arm_type": "static",
+        "seed": 3,
+        "checkpoint": "results/ckpt/adamw_wsd_lr1.0e-3_gpt2_small_s3.pt",
+        "reported_val_loss": 3.87386,
+        "test_loss": 3.8367324993014336,
+        "n_params": 124475904,
+        "causal": true,
+        "causality_leak": 0.0,
+        "finite": true,
+        "eval_tokens": 262144,
+        "eval_seconds": 6.4
+      },
+      {
+        "arm": "adamw_wsd_lr1.0e-3",
+        "arm_type": "static",
+        "seed": 4,
+        "checkpoint": "results/ckpt/adamw_wsd_lr1.0e-3_gpt2_small_s4.pt",
+        "reported_val_loss": 3.87374,
+        "test_loss": 3.835131973028183,
+        "n_params": 124475904,
+        "causal": true,
+        "causality_leak": 0.0,
+        "finite": true,
+        "eval_tokens": 262144,
+        "eval_seconds": 6.5
+      },
+      {
+        "arm": "adamw_wsd_lr1.0e-3",
+        "arm_type": "static",
+        "seed": 5,
+        "checkpoint": "results/ckpt/adamw_wsd_lr1.0e-3_gpt2_small_s5.pt",
+        "reported_val_loss": 3.87013,
+        "test_loss": 3.829571522772312,
+        "n_params": 124475904,
+        "causal": true,
+        "causality_leak": 0.0,
+        "finite": true,
+        "eval_tokens": 262144,
+        "eval_seconds": 6.4
       },
       {
         "arm": "adamw_wsd_lr1.5e-3",
@@ -262,7 +358,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.3
+        "eval_seconds": 6.5
       },
       {
         "arm": "adamw_wsd_lr1.5e-3",
@@ -276,7 +372,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.3
+        "eval_seconds": 6.4
       },
       {
         "arm": "adamw_wsd_lr1.5e-3",
@@ -290,7 +386,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.7
+        "eval_seconds": 6.5
       },
       {
         "arm": "adamw_wsd_lr1.5e-3",
@@ -304,7 +400,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.4
+        "eval_seconds": 6.6
       },
       {
         "arm": "adamw_wsd_lr1.5e-3",
@@ -332,7 +428,91 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.3
+        "eval_seconds": 6.4
+      },
+      {
+        "arm": "adamw_wsd_lr2.0e-3",
+        "arm_type": "static",
+        "seed": 0,
+        "checkpoint": "results/ckpt/adamw_wsd_lr2.0e-3_gpt2_small_s0.pt",
+        "reported_val_loss": 3.85085,
+        "test_loss": 3.8091754764318466,
+        "n_params": 124475904,
+        "causal": true,
+        "causality_leak": 0.0,
+        "finite": true,
+        "eval_tokens": 262144,
+        "eval_seconds": 6.7
+      },
+      {
+        "arm": "adamw_wsd_lr2.0e-3",
+        "arm_type": "static",
+        "seed": 1,
+        "checkpoint": "results/ckpt/adamw_wsd_lr2.0e-3_gpt2_small_s1.pt",
+        "reported_val_loss": 3.88464,
+        "test_loss": 3.8453033193945885,
+        "n_params": 124475904,
+        "causal": true,
+        "causality_leak": 0.0,
+        "finite": true,
+        "eval_tokens": 262144,
+        "eval_seconds": 6.6
+      },
+      {
+        "arm": "adamw_wsd_lr2.0e-3",
+        "arm_type": "static",
+        "seed": 2,
+        "checkpoint": "results/ckpt/adamw_wsd_lr2.0e-3_gpt2_small_s2.pt",
+        "reported_val_loss": 3.84477,
+        "test_loss": 3.804424427449703,
+        "n_params": 124475904,
+        "causal": true,
+        "causality_leak": 0.0,
+        "finite": true,
+        "eval_tokens": 262144,
+        "eval_seconds": 6.4
+      },
+      {
+        "arm": "adamw_wsd_lr2.0e-3",
+        "arm_type": "static",
+        "seed": 3,
+        "checkpoint": "results/ckpt/adamw_wsd_lr2.0e-3_gpt2_small_s3.pt",
+        "reported_val_loss": 3.85348,
+        "test_loss": 3.8123791068792343,
+        "n_params": 124475904,
+        "causal": true,
+        "causality_leak": 0.0,
+        "finite": true,
+        "eval_tokens": 262144,
+        "eval_seconds": 6.4
+      },
+      {
+        "arm": "adamw_wsd_lr2.0e-3",
+        "arm_type": "static",
+        "seed": 4,
+        "checkpoint": "results/ckpt/adamw_wsd_lr2.0e-3_gpt2_small_s4.pt",
+        "reported_val_loss": 3.87174,
+        "test_loss": 3.8317633643746376,
+        "n_params": 124475904,
+        "causal": true,
+        "causality_leak": 0.0,
+        "finite": true,
+        "eval_tokens": 262144,
+        "eval_seconds": 6.6
+      },
+      {
+        "arm": "adamw_wsd_lr2.0e-3",
+        "arm_type": "static",
+        "seed": 5,
+        "checkpoint": "results/ckpt/adamw_wsd_lr2.0e-3_gpt2_small_s5.pt",
+        "reported_val_loss": 3.84258,
+        "test_loss": 3.801300175487995,
+        "n_params": 124475904,
+        "causal": true,
+        "causality_leak": 0.0,
+        "finite": true,
+        "eval_tokens": 262144,
+        "eval_seconds": 6.5
       }
     ],
     "other_runs_reported": [
@@ -371,19 +551,19 @@
       "gain_over_best_static": {
         "stats": {
           "n": 6,
-          "mean": 0.008566624174515406,
-          "sd": 0.00602997504548359,
+          "mean": -0.01763446753223737,
+          "sd": 0.020401582319955938,
           "ci95": [
-            0.002237524047595381,
-            0.014895724301435431
+            -0.03904809798288329,
+            0.0037791629184085566
           ],
           "per_seed": [
-            0.011567249894142151,
-            0.0159430131316185,
-            -0.0006706789135932922,
-            0.007558457553386688,
-            0.004498645663261414,
-            0.012503057718276978
+            -0.02086162567138672,
+            0.01656806468963623,
+            -0.04437880218029022,
+            -0.025223396718502045,
+            -0.008132286369800568,
+            -0.023778758943080902
           ],
           "seeds": [
             0,
@@ -395,9 +575,11 @@
           ]
         },
         "valid": true,
-        "best_static_arm": "adamw_wsd_lr1.5e-3",
+        "best_static_arm": "adamw_wsd_lr2.0e-3",
         "static_arm_mean_test_loss": {
-          "adamw_wsd_lr1.5e-3": 3.843592070043087
+          "adamw_wsd_lr1.0e-3": 3.8310106496016183,
+          "adamw_wsd_lr1.5e-3": 3.843592070043087,
+          "adamw_wsd_lr2.0e-3": 3.8173909783363342
         }
       },
       "gain_over_frozen": {
@@ -454,7 +636,9 @@
         "per_arm_max_ratio": {
           "claude_agent": 1.0,
           "frozen": 1.0,
-          "adamw_wsd_lr1.5e-3": 1.0
+          "adamw_wsd_lr1.0e-3": 1.0,
+          "adamw_wsd_lr1.5e-3": 1.0,
+          "adamw_wsd_lr2.0e-3": 1.0
         }
       },
       "min_token_budget": {

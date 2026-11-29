@@ -4,7 +4,7 @@ Claude, called through the Claude Code CLI (`claude -p --output-format json`), s
 on FineWeb from a transferred recipe. It acts at decision points every 10% of the budget (every 5% in a variant). Every run
 has the same budget of 300,023,808 training tokens, and probes and rolled-back work are counted against it. Comparisons:
 - a frozen-agent ablation (6 paired seeds);
-- a static AdamW-WSD recipe (6 seeds);
+- a static AdamW-WSD recipe, swept over peak LR 1.0e-3 / 1.5e-3 / 2.0e-3 at the full budget (6 seeds each, iteration 12);
 - rule-based and random controllers.
 
 Held-out test loss is scored externally from the saved checkpoints. See **REPORT.md** for the design, the agent behaviour and
@@ -26,7 +26,7 @@ the limitations.
 - Iteration 2: the 3 primary `claude_agent` seeds were rerun (Slurm array 2343499, `scripts/run_agent_rerun.sbatch`,
   run list `scripts/runs_agent_rerun.txt`) with an extra agent-only decision at 3% (`--extra_decision_fracs 0.03`) and an LR
   prior-evidence block in the prompt (`--lr_prior`). The other arms are unchanged; the previous agent artifacts are in `results/archive_prev_agent/`.
-- Limitations: one static recipe, not swept at full budget (time); the Llama transfer was not run at 300M. Attempt 1 used 6.5M tokens per run and is archived in `results/archive_6M/`.
+- Limitations: the static arm is a 3-point full-budget peak-LR sweep only (iteration 12; decay fraction and floor not swept, Muon/Lion not run); the Llama transfer was not run at 300M. Attempt 1 used 6.5M tokens per run and is archived in `results/archive_6M/`.
 
 ## Reproduce
 ```bash

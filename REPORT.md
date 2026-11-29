@@ -6,7 +6,93 @@
 > design and protocol, and reports behaviour from the decision logs. The only loss numbers here are **validation-split**
 > statistics the harness logged (`results/analysis.json`); held-out test results come only from the scorer and are authoritative.
 
-## Iteration 11: provenance repair (current scored state; preflight 2344455, array 2344465)
+## Iteration 12: full-budget static LR sweep (current scored state; array 2344517)
+
+**Why.** `scoring/interface.md` defines the static arm as "a static recipe tuned at the full budget". Up to iteration 11 the
+static arm was one untuned recipe (`adamw_wsd_lr1.5e-3`), so "gain over best static" meant "gain over one plausible recipe".
+This iteration turns the static arm into a 3-point full-budget peak-LR sweep. **No agent, frozen, rule, random or `claude_c05`
+run was touched, and Claude was not called.**
+
+**What ran.**
+- **Two new static arms × seeds 0–5.**
+  - `adamw_wsd_lr1.0e-3` (peak_lr 0.001) and `adamw_wsd_lr2.0e-3` (peak_lr 0.002).
+  - Everything else matches the existing `adamw_wsd_lr1.5e-3` lines exactly: wd 0.1, clip 1.0, warmup 200, WSD linear decay
+    from 60% to 0, same batch, 9156 steps = **300,023,808 tokens**, and the same per-seed data order. Only `--arm` and `peak_lr`
+    differ.
+  - The run list is `scripts/runs_static_sweep.txt` (12 lines).
+- **Sbatch.** `scripts/run_static_sweep.sbatch` is a copy of `run_seeds345.sbatch` without the claude-CLI check, since static
+  arms do not call Claude. A40/L40S and j004-ds are excluded, the time limit is 1h45, and CPATH points to `.pyhdr`.
+- **Array 2344517.** All 12 tasks COMPLETED with exit 0:0 on the first try, so no resubmit was needed. Placement:
+  - 8 tasks on A100 (j005-ds, g002, h001, h002), 36–39 min each;
+  - 4 tasks on H200 (o001), 14–16 min each.
+
+  Logs and `job.json` (with per-task state) are in `dsi-slurm-artifacts/2344517/`.
+- **The static code path is unchanged since the first 300M state (472afdb).** Every harness change since then is agent-only
+  and flag-gated (EMA extras, final review, probe gating, uw_fix). The old 1.5e-3 runs and the new runs therefore use the
+  same training code.
+
+**Integrity checks** (all passed):
+- **Existing checkpoints.** The md5s of all 21 pre-existing checkpoints are identical before and after the array
+  (`results/md5/static_sweep_{before,after}.md5`).
+- **Claude checkpoints.** The 7 Claude checkpoints still match `opus_s012_new.md5` (s0–2 and c05) and
+  `opus_live_after.md5` (s3–5). `src/opus_live_report.py` passes.
+- **Other files.** No existing run JSON or decision log changed.
+- **New checkpoints.** Their md5s are in `results/md5/static_sweep_new.md5`.
+- **Manifest.** Every new run processed 300,023,808 tokens. `results/final_runs.json` now has 33 runs, including all three
+  static arms (`arm_type: "static"`, `decision_log: null`).
+
+**Pre-declared rule (kept).** Every new run entered the manifest regardless of its loss. Nothing was rerun because of its
+loss, and no seed was dropped.
+
+**Validation loss per seed** (`results/analysis.json`; lower is better):
+
+| seed | static 1.0e-3 | static 1.5e-3 | static 2.0e-3 | claude_agent | best static (val) |
+|---|---|---|---|---|---|
+| 0 | 3.86850 | 3.87933 | **3.85085** | 3.87049 | 2.0e-3 |
+| 1 | **3.86867** | 3.88317 | 3.88464 | 3.87037 | 1.0e-3 |
+| 2 | 3.86700 | 3.88943 | **3.84477** | 3.89104 | 2.0e-3 |
+| 3 | 3.87386 | 3.88707 | **3.85348** | 3.87862 | 2.0e-3 |
+| 4 | 3.87374 | 3.88698 | **3.87174** | 3.88164 | 2.0e-3 |
+| 5 | 3.87013 | 3.87664 | **3.84258** | 3.86591 | 2.0e-3 |
+| mean (sd) | 3.8703 (0.0029) | 3.8838 (0.0050) | **3.8580** (0.0166) | 3.8763 | |
+
+**Best static on validation: `adamw_wsd_lr2.0e-3`** (`analysis.json → static_sweep.best_static_on_val`). The scorer picks the
+best static arm on held-out test on its own, and its choice is authoritative.
+
+**Paired agent comparisons on validation** (other − agent, so > 0 means the agent is lower):
+
+| comparison | s0, s1, s2, s3, s4, s5 | mean | 95% t-CI | p |
+|---|---|---|---|---|
+| vs static 1.0e-3 | −0.0020, −0.0017, −0.0240, −0.0048, −0.0079, +0.0042 | −0.0060 | [−0.016, +0.004] | 0.19 |
+| vs static 1.5e-3 (old baseline) | +0.0088, +0.0128, −0.0016, +0.0085, +0.0053, +0.0107 | +0.0074 | [+0.002, +0.013] | 0.016 |
+| **vs static 2.0e-3 (best on val)** | −0.0196, +0.0143, −0.0463, −0.0251, −0.0099, −0.0233 | **−0.0183** | [−0.039, +0.003] | 0.074 |
+| vs frozen (unchanged) | +0.0379, +0.0325, +0.0180, +0.0327, +0.0347, +0.0460 | +0.0336 | [+0.024, +0.043] | 3e-4 |
+
+**What this means (validation only).**
+- **The headline claim does not survive a tuned static baseline.** Against the best static LR (2.0e-3) the agent is worse on
+  5 of 6 seeds, by 0.018 on average. It is also slightly worse than 1.0e-3, on 5 of 6 seeds.
+  - Its earlier "+0.0074 over best static" was a gain over the *worst* of the three swept LRs.
+  - If the held-out test agrees, the scorer's `gain_over_best_static` will turn negative (≈ −0.018). It was +0.0086 against
+    1.5e-3 alone. This is reported as observed; nothing was rerun or re-tuned in response.
+- **The gain over frozen is unaffected** (+0.034, 6/6). The agent reliably repairs a badly transferred recipe: frozen starts
+  at peak 6e-4 and decays from 90% to a 10% floor. It does not beat a properly tuned static WSD recipe.
+- **The LR response is non-monotone: 1.0e-3 < 1.5e-3 > 2.0e-3.** The middle LR is worst on every seed, by 0.013 against
+  1.0e-3 (6/6 seeds) and by 0.026 against 2.0e-3 (5/6 seeds).
+  - These gaps are well above the 0.002–0.005 run-to-run noise (T16), and the ranking does not follow GPU type (2.0e-3 on
+    H200 for s2/s3 is as good as on A100).
+  - No cause was found in the code. The training path is identical, and no loss spikes are visible in the train curves.
+  - We report the ordering as observed and do not explain it.
+  - 2.0e-3 also has the largest seed spread (sd 0.017; s1 = 3.885).
+- **The sweep is not bracketed on the high side.** The best static LR is the largest one swept, so the full-budget static
+  optimum may lie at or above 2e-3, and the true "best static" may be stronger still.
+- **Why the agent loses.** The agent chose peak LR 1.0–1.5e-3 at 3%, exactly the range that is worst or middling here. Its
+  LR-prior block (`--lr_prior`) drew on the 6.5M-token sweep, which favoured lower LRs. Its decay and EMA edits do not
+  make up for the lower peak LR.
+
+The iteration-11 section below is still accurate for the agent arms. Only its "vs static" comparison is superseded by the
+3-arm sweep above.
+
+## Iteration 11: provenance repair (agent arms still current; static comparison superseded by iteration 12; preflight 2344455, array 2344465)
 
 **Why the rerun was needed.** The manifest of iteration 10 paired Opus decision logs with checkpoints from a different run.
 - When iteration 10 was rejected, the harness state was restored, and `results/ckpt/claude_agent_gpt2_small_s{0,1,2}.pt` came
@@ -256,9 +342,9 @@ and (b) a strong static recipe chosen for this budget?
 The agent and frozen arms start from a recipe transferred from a much longer, larger-batch run (nanoGPT 10B-token GPT-2 recipe).
 
 **Main caveats.**
-- Only one static recipe (WSD at peak LR 1.5e-3) could be run. One 300M-token run takes about 46 min on an A100 or H200, and
-  the whole session is limited to 60 min, so no full-budget LR sweep was possible. "Best static" therefore means "best of one
-  plausible strong recipe", not a tuned optimum.
+- (Updated in iteration 12.) The static arm is now a 3-point full-budget peak-LR sweep of AdamW-WSD (1.0e-3, 1.5e-3,
+  2.0e-3; 6 seeds each). The best on validation, 2.0e-3, is ahead of the agent by 0.018 on 5/6 seeds. The decay fraction
+  and floor were not swept, the LR sweep does not bracket the optimum on the high side, and Muon/Lion statics were not run.
 - The rule, random and 5%-cadence arms have one seed each.
 - The Llama-style transfer study was not run at 300M (Section 7).
 
@@ -655,8 +741,10 @@ the held-out test is for the scorer to decide.
   this more decisive but less fidgety agent.
 
 ## 7. Limitations
-- **Static baseline not tuned at the full budget.** It is one plausible strong recipe. The "gain over best static" therefore
-  measures beating this recipe, not a sweep optimum.
+- **Static baseline only partly tuned (iteration 12).** Peak LR was swept at the full budget (1.0e-3 / 1.5e-3 / 2.0e-3 ×
+  6 seeds). The decay fraction (fixed at 60%) and the floor (fixed at 0) were not swept, and Muon/Lion statics were not run.
+  The best LR is the edge of the sweep (2.0e-3), so the optimum may be higher and the static arm may be stronger still.
+  The LR response is non-monotone (1.5e-3 is worst on every seed), and no cause was found.
 - **Few seeds for the controls.** n = 6 for agent, frozen and static (iteration 10), and n = 1 for rule, random and the 5% variant. Effects
   smaller than the seed-to-seed spread cannot be resolved.
 - **Not run at 300M:**
@@ -675,7 +763,18 @@ the held-out test is for the scorer to decide.
 - **Session time.** The 300M-token runs (about 46 min each) pushed the session past its 60-min limit.
 
 ## 8. Conclusions and next steps
-**Iteration 11 (current scored state).** This is a provenance repair. The stale Sonnet-replay checkpoints of agent s0–2,
+**Iteration 12 (current scored state).** The static baseline is now a full-budget peak-LR sweep (1.0e-3, 1.5e-3, 2.0e-3
+× 6 paired seeds, array 2344517). On validation the best static LR, 2.0e-3, beats the live Opus agent by 0.018 (CI
+[−0.039, +0.003], agent worse on 5/6 seeds). The 1.0e-3 arm also edges out the agent (−0.006). The agent's earlier
++0.0074 "gain over best static" was a gain over the worst swept LR. The gain over frozen (+0.034, 6/6) is unchanged. So
+the evidence supports "Claude repairs a mis-transferred recipe online", but not "Claude beats a tuned static recipe". The
+scorer's held-out selection of the best static arm is authoritative. Next steps:
+(1) Extend the static LR sweep upward (3e-3, 4e-3) to bracket the optimum, and sweep the decay fraction and floor.
+(2) Correct the agent's LR prior. The 6.5M-token evidence it is given points in the wrong direction at 300M; full-budget
+evidence would be needed instead, and it must come from tuning seeds that are disjoint from the scored ones.
+(3) Investigate the non-monotone 1.0/1.5/2.0e-3 response.
+
+**Iteration 11.** This is a provenance repair. The stale Sonnet-replay checkpoints of agent s0–2,
 and the stale Sonnet c05 s0 checkpoint, were regenerated with fresh live Opus runs (array 2344465). Every scored Claude
 checkpoint now matches its live Opus decision log and run JSON, and the md5s are verified. On validation, the n = 6
 all-live-Opus arm is ahead of static by +0.0074 (CI [+0.002, +0.013], 5/6 seeds) and ahead of frozen by +0.0336 (6/6 seeds).
