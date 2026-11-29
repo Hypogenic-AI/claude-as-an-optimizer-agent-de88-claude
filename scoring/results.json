@@ -1,25 +1,25 @@
 {
   "properties": {
     "gain_over_best_static": {
-      "value": 0.009682033210992813,
+      "value": 0.008566624174515406,
       "direction": "max",
       "target": 0.003,
       "satisfied": true,
-      "gap": 0.006682033210992813
+      "gap": 0.005566624174515406
     },
     "gain_over_frozen": {
-      "value": 0.03493748356898626,
+      "value": 0.03382207453250885,
       "direction": "max",
       "target": 0.01,
       "satisfied": true,
-      "gap": 0.024937483568986257
+      "gap": 0.023822074532508848
     },
     "agent_nondefault_action_fraction": {
-      "value": 0.25757575757575757,
+      "value": 0.2727272727272727,
       "direction": "max",
       "target": 0.2,
       "satisfied": true,
-      "gap": 0.05757575757575756
+      "gap": 0.0727272727272727
     },
     "compute_budget_ratio": {
       "value": 1.0,
@@ -87,22 +87,22 @@
         "arm_type": "agent",
         "seed": 0,
         "checkpoint": "results/ckpt/claude_agent_gpt2_small_s0.pt",
-        "reported_val_loss": 3.87588,
-        "test_loss": 3.8358535543084145,
+        "reported_val_loss": 3.87049,
+        "test_loss": 3.8300371021032333,
         "n_params": 124475904,
         "causal": true,
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 9.8
+        "eval_seconds": 9.5
       },
       {
         "arm": "claude_agent",
         "arm_type": "agent",
         "seed": 1,
         "checkpoint": "results/ckpt/claude_agent_gpt2_small_s1.pt",
-        "reported_val_loss": 3.86946,
-        "test_loss": 3.8283945992588997,
+        "reported_val_loss": 3.87037,
+        "test_loss": 3.8287352547049522,
         "n_params": 124475904,
         "causal": true,
         "causality_leak": 0.0,
@@ -115,14 +115,14 @@
         "arm_type": "agent",
         "seed": 2,
         "checkpoint": "results/ckpt/claude_agent_gpt2_small_s2.pt",
-        "reported_val_loss": 3.87675,
-        "test_loss": 3.8366349786520004,
+        "reported_val_loss": 3.89104,
+        "test_loss": 3.8488032296299934,
         "n_params": 124475904,
         "causal": true,
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.4
+        "eval_seconds": 6.3
       },
       {
         "arm": "claude_agent",
@@ -136,7 +136,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.4
+        "eval_seconds": 6.3
       },
       {
         "arm": "claude_agent",
@@ -164,7 +164,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.4
+        "eval_seconds": 6.3
       },
       {
         "arm": "frozen",
@@ -178,7 +178,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.4
+        "eval_seconds": 6.3
       },
       {
         "arm": "frozen",
@@ -220,7 +220,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.4
+        "eval_seconds": 6.9
       },
       {
         "arm": "frozen",
@@ -248,7 +248,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.4
+        "eval_seconds": 6.9
       },
       {
         "arm": "adamw_wsd_lr1.5e-3",
@@ -262,7 +262,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.4
+        "eval_seconds": 6.3
       },
       {
         "arm": "adamw_wsd_lr1.5e-3",
@@ -276,7 +276,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.4
+        "eval_seconds": 6.3
       },
       {
         "arm": "adamw_wsd_lr1.5e-3",
@@ -290,7 +290,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.4
+        "eval_seconds": 6.7
       },
       {
         "arm": "adamw_wsd_lr1.5e-3",
@@ -332,7 +332,7 @@
         "causality_leak": 0.0,
         "finite": true,
         "eval_tokens": 262144,
-        "eval_seconds": 6.4
+        "eval_seconds": 6.3
       }
     ],
     "other_runs_reported": [
@@ -341,7 +341,7 @@
         "arm": "claude_c05",
         "arm_type": "agent",
         "seed": 0,
-        "val_loss": 3.88471,
+        "val_loss": 3.88782,
         "test_loss": null,
         "tokens_processed_total": 300023808,
         "token_budget": 300023808
@@ -371,16 +371,16 @@
       "gain_over_best_static": {
         "stats": {
           "n": 6,
-          "mean": 0.009682033210992813,
-          "sd": 0.004509271402050304,
+          "mean": 0.008566624174515406,
+          "sd": 0.00602997504548359,
           "ci95": [
-            0.004949073291961406,
-            0.014414993130024222
+            0.002237524047595381,
+            0.014895724301435431
           ],
           "per_seed": [
-            0.005750797688961029,
-            0.01628366857767105,
-            0.01149757206439972,
+            0.011567249894142151,
+            0.0159430131316185,
+            -0.0006706789135932922,
             0.007558457553386688,
             0.004498645663261414,
             0.012503057718276978
@@ -403,16 +403,16 @@
       "gain_over_frozen": {
         "stats": {
           "n": 6,
-          "mean": 0.03493748356898626,
-          "sd": 0.005338488425454416,
+          "mean": 0.03382207453250885,
+          "sd": 0.008840068328255698,
           "ci95": [
-            0.02933417219269599,
-            0.04054079494527653
+            0.024543482638459346,
+            0.043100666426558354
           ],
           "per_seed": [
-            0.033702775835990906,
-            0.03479848802089691,
-            0.03132329881191254,
+            0.03951922804117203,
+            0.03445783257484436,
+            0.019155047833919525,
             0.03143206983804703,
             0.032877981662750244,
             0.045490287244319916
@@ -431,11 +431,11 @@
       "agent_nondefault_action_fraction": {
         "n_decisions": 66,
         "n_claude_cli_decisions": 66,
-        "n_nondefault": 17,
+        "n_nondefault": 18,
         "action_counts": {
           "set_lr": 4,
-          "start_decay": 5,
-          "continue": 49,
+          "start_decay": 6,
+          "continue": 48,
           "set_final_weights": 6,
           "compound": 2
         },
@@ -443,8 +443,8 @@
           "ema_eval": 0.09090909090909091,
           "avg_eval": 0.09090909090909091
         },
-        "agent_tokens_total": 1923286.0,
-        "agent_wall_clock_s_total": 548.5999999999999,
+        "agent_tokens_total": 1928019.0,
+        "agent_wall_clock_s_total": 560.5000000000001,
         "errors": []
       },
       "compute_budget_ratio": {

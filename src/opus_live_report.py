@@ -1,6 +1,6 @@
-"""Iteration 10 (text only, reads logs written by Slurm jobs): per-seed decision summary and provenance checks for the
+"""Iteration 10/11 (text only, reads logs written by Slurm jobs): per-seed decision summary and provenance checks for the
 live Opus primary arm, plus validation-split numbers for the archived Sonnet variants. Writes results/opus_live_report.json."""
-import json, os, sys
+import glob, hashlib, json, os, sys
 import numpy as np
 from scipy import stats
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -38,6 +38,24 @@ bad = [s for s, v in out["primary"].items() if v["models"] != ["claude-opus-5-5"
        or v["tokens"] != 300023808 or v["n_decisions"] != 11]
 out["checks"]["primary_all_live_opus_11_decisions_full_budget"] = not bad
 out["checks"]["c05_opus"] = out["c05"]["models"] == ["claude-opus-5-5"]
+
+
+def md5(p):
+    h = hashlib.md5()
+    with open(os.path.join(ROOT, p), "rb") as f:
+        for b in iter(lambda: f.read(1 << 22), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+# Iteration 11 provenance check: no scored Claude checkpoint may be byte-identical to an archived Sonnet checkpoint (T18/T19/T24)
+son_md5 = {md5(os.path.relpath(p, ROOT)) for d in ("archive_iter8_replay_sonnet", "archive_seeds345_sonnet_live")
+           for p in glob.glob(os.path.join(ROOT, "results", d, "ckpt", "*.pt"))}
+ck = {f"claude_agent_s{s}": md5(f"results/ckpt/claude_agent_gpt2_small_s{s}.pt") for s in range(6)}
+ck["claude_c05_s0"] = md5("results/ckpt/claude_c05_gpt2_small_s0.pt")
+out["ckpt_md5"] = ck
+out["n_archived_sonnet_ckpts"] = len(son_md5)
+out["checks"]["no_ckpt_equals_archived_sonnet"] = not (set(ck.values()) & son_md5)
 fz = {s: J(f"results/runs/frozen_gpt2_small_s{s}.json")["val_loss"] for s in range(6)}
 st = {s: J(f"results/runs/adamw_wsd_lr1.5e-3_gpt2_small_s{s}.json")["val_loss"] for s in range(6)}
 ag = {s: v["val_loss"] for s, v in out["primary"].items()}
@@ -48,4 +66,5 @@ son9 = {s: J(f"results/archive_seeds345_sonnet_live/runs/claude_agent_gpt2_small
 out["val_sonnet_variants"] = dict(iter8_replay_s0_2=dict(val=son8, vs_static=paired(son8, st), vs_frozen=paired(son8, fz)),
                                   live_s3_5=dict(val=son9, vs_static=paired(son9, st), vs_frozen=paired(son9, fz)))
 json.dump(out, open(os.path.join(ROOT, "results/opus_live_report.json"), "w"), indent=1)
+assert all(out["checks"].values()), out["checks"]
 print(json.dumps(out, indent=1))

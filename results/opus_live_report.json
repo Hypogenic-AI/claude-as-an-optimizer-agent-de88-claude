@@ -1,85 +1,9 @@
 {
  "primary": {
   "0": {
-   "val_loss": 3.87588,
+   "val_loss": 3.87049,
    "gpu": "NVIDIA A100 80GB PCIe",
-   "wall_s": 2701.9,
-   "tokens": 300023808,
-   "n_decisions": 11,
-   "nondefault": 3,
-   "final_mode": {
-    "mode": "ema",
-    "k": 2,
-    "beta": 0.99
-   },
-   "final_recipe": {
-    "peak_lr": 0.0012,
-    "wd": 0.1,
-    "clip": 1.0,
-    "decay_start": 0.75,
-    "decay_shape": "linear",
-    "min_lr_ratio": 0.0
-   },
-   "models": [
-    "claude-opus-5-5"
-   ],
-   "backends": [
-    "claude_cli"
-   ],
-   "any_replayed": false,
-   "tools": [
-    "avg_eval",
-    "ema_eval"
-   ],
-   "agent_wall_s": 94.8,
-   "nondefault_ops": [
-    "3% set_lr [{\"op\": \"set_lr\", \"peak_lr\": 0.0012}]",
-    "10% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.75, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
-    "100% set_final_weights [{\"op\": \"set_final_weights\", \"mode\": \"ema\", \"beta\": 0.99}]"
-   ]
-  },
-  "1": {
-   "val_loss": 3.86946,
-   "gpu": "NVIDIA A100 80GB PCIe",
-   "wall_s": 2687.2,
-   "tokens": 300023808,
-   "n_decisions": 11,
-   "nondefault": 3,
-   "final_mode": {
-    "mode": "ema",
-    "k": 2,
-    "beta": 0.99
-   },
-   "final_recipe": {
-    "peak_lr": 0.0012,
-    "wd": 0.1,
-    "clip": 1.0,
-    "decay_start": 0.72,
-    "decay_shape": "linear",
-    "min_lr_ratio": 0.0
-   },
-   "models": [
-    "claude-opus-5-5"
-   ],
-   "backends": [
-    "claude_cli"
-   ],
-   "any_replayed": false,
-   "tools": [
-    "avg_eval",
-    "ema_eval"
-   ],
-   "agent_wall_s": 89.7,
-   "nondefault_ops": [
-    "3% set_lr [{\"op\": \"set_lr\", \"peak_lr\": 0.0012}]",
-    "10% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.72, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
-    "100% set_final_weights [{\"op\": \"set_final_weights\", \"mode\": \"ema\", \"beta\": 0.99}]"
-   ]
-  },
-  "2": {
-   "val_loss": 3.87675,
-   "gpu": "NVIDIA H200",
-   "wall_s": 1622.7,
+   "wall_s": 2335.7,
    "tokens": 300023808,
    "n_decisions": 11,
    "nondefault": 3,
@@ -107,10 +31,87 @@
     "avg_eval",
     "ema_eval"
    ],
-   "agent_wall_s": 90.6,
+   "agent_wall_s": 92.3,
    "nondefault_ops": [
-    "3% compound [{\"op\": \"set_lr\", \"peak_lr\": 0.0012}, {\"op\": \"start_decay\", \"at_fraction\": 0.7, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
-    "30% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.6, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
+    "3% set_lr [{\"op\": \"set_lr\", \"peak_lr\": 0.0012}]",
+    "10% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.6, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
+    "100% set_final_weights [{\"op\": \"set_final_weights\", \"mode\": \"ema\", \"beta\": 0.99}]"
+   ]
+  },
+  "1": {
+   "val_loss": 3.87037,
+   "gpu": "NVIDIA H200",
+   "wall_s": 1078.4,
+   "tokens": 300023808,
+   "n_decisions": 11,
+   "nondefault": 3,
+   "final_mode": {
+    "mode": "ema",
+    "k": 2,
+    "beta": 0.99
+   },
+   "final_recipe": {
+    "peak_lr": 0.0012,
+    "wd": 0.1,
+    "clip": 1.0,
+    "decay_start": 0.65,
+    "decay_shape": "linear",
+    "min_lr_ratio": 0.0
+   },
+   "models": [
+    "claude-opus-5-5"
+   ],
+   "backends": [
+    "claude_cli"
+   ],
+   "any_replayed": false,
+   "tools": [
+    "avg_eval",
+    "ema_eval"
+   ],
+   "agent_wall_s": 88.9,
+   "nondefault_ops": [
+    "3% compound [{\"op\": \"set_lr\", \"peak_lr\": 0.0012}, {\"op\": \"start_decay\", \"at_fraction\": 0.75, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
+    "30% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.65, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
+    "100% set_final_weights [{\"op\": \"set_final_weights\", \"mode\": \"ema\", \"beta\": 0.99}]"
+   ]
+  },
+  "2": {
+   "val_loss": 3.89104,
+   "gpu": "NVIDIA A100 80GB PCIe",
+   "wall_s": 2442.3,
+   "tokens": 300023808,
+   "n_decisions": 11,
+   "nondefault": 4,
+   "final_mode": {
+    "mode": "ema",
+    "k": 2,
+    "beta": 0.99
+   },
+   "final_recipe": {
+    "peak_lr": 0.0015,
+    "wd": 0.1,
+    "clip": 1.0,
+    "decay_start": 0.6,
+    "decay_shape": "linear",
+    "min_lr_ratio": 0.0
+   },
+   "models": [
+    "claude-opus-5-5"
+   ],
+   "backends": [
+    "claude_cli"
+   ],
+   "any_replayed": false,
+   "tools": [
+    "avg_eval",
+    "ema_eval"
+   ],
+   "agent_wall_s": 105.8,
+   "nondefault_ops": [
+    "3% set_lr [{\"op\": \"set_lr\", \"peak_lr\": 0.0015}]",
+    "10% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.7, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
+    "50% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.6, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
     "100% set_final_weights [{\"op\": \"set_final_weights\", \"mode\": \"ema\", \"beta\": 0.99}]"
    ]
   },
@@ -230,23 +231,25 @@
  },
  "checks": {
   "primary_all_live_opus_11_decisions_full_budget": true,
-  "c05_opus": true
+  "c05_opus": true,
+  "no_ckpt_equals_archived_sonnet": true
  },
  "c05": {
-  "val_loss": 3.88471,
-  "gpu": "NVIDIA A100 80GB PCIe",
-  "wall_s": 2351.2,
+  "val_loss": 3.88782,
+  "gpu": "NVIDIA H200",
+  "wall_s": 1110.9,
   "tokens": 300023808,
   "n_decisions": 19,
-  "nondefault": 2,
+  "nondefault": 4,
   "final_mode": {
-   "mode": "last"
+   "mode": "ema",
+   "k": 2
   },
   "final_recipe": {
    "peak_lr": 0.0006,
    "wd": 0.1,
    "clip": 1.0,
-   "decay_start": 0.5500218435998252,
+   "decay_start": 0.5,
    "decay_shape": "linear",
    "min_lr_ratio": 0.02
   },
@@ -258,15 +261,26 @@
   ],
   "any_replayed": false,
   "tools": [
-   "avg_eval",
    "ema_eval"
   ],
-  "agent_wall_s": 164.8,
+  "agent_wall_s": 165.5,
   "nondefault_ops": [
-   "5% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.65, \"shape\": \"linear\", \"min_lr_ratio\": 0.02}]",
-   "55% start_decay [{\"op\": \"start_decay\", \"at_fraction\": \"now\", \"shape\": \"linear\", \"min_lr_ratio\": 0.02}]"
+   "5% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.75, \"shape\": \"linear\", \"min_lr_ratio\": 0.02}]",
+   "40.01% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.65, \"shape\": \"linear\", \"min_lr_ratio\": 0.02}]",
+   "50% start_decay [{\"op\": \"start_decay\", \"at_fraction\": \"now\", \"shape\": \"linear\", \"min_lr_ratio\": 0.02}]",
+   "95.01% set_final_weights [{\"op\": \"set_final_weights\", \"mode\": \"ema\"}]"
   ]
  },
+ "ckpt_md5": {
+  "claude_agent_s0": "f7b2cee9dc2d3230d948b00ef82df7a7",
+  "claude_agent_s1": "579e7b98d6e439b3fdee6e2f85a3dcef",
+  "claude_agent_s2": "6679b730bcb83eefdde59b5e1f31ddea",
+  "claude_agent_s3": "1d91723a473097e5aa5a6098fb7801a5",
+  "claude_agent_s4": "192bccab3ee3e31d6da61343f4e61f54",
+  "claude_agent_s5": "3587ea44839426fef1054e3aaaec11f6",
+  "claude_c05_s0": "054ebc649b685d5d61b0fa3431f4b503"
+ },
+ "n_archived_sonnet_ckpts": 7,
  "val_paired_opus": {
   "vs_frozen": {
    "seeds": [
@@ -278,19 +292,19 @@
     5
    ],
    "per_seed": [
-    0.03251,
-    0.03344,
-    0.03227,
+    0.0379,
+    0.03253,
+    0.01798,
     0.0327,
     0.03468,
     0.04597
    ],
-   "mean": 0.03526,
+   "mean": 0.03363,
    "ci95": [
-    0.0297,
-    0.0408
+    0.024,
+    0.0432
    ],
-   "p": 0.0
+   "p": 0.0003
   },
   "vs_static": {
    "seeds": [
@@ -302,19 +316,19 @@
     5
    ],
    "per_seed": [
-    0.00345,
-    0.01371,
-    0.01268,
+    0.00884,
+    0.0128,
+    -0.00161,
     0.00845,
     0.00534,
     0.01073
    ],
-   "mean": 0.00906,
+   "mean": 0.00742,
    "ci95": [
-    0.0048,
-    0.0133
+    0.0021,
+    0.0128
    ],
-   "p": 0.0028
+   "p": 0.0158
   }
  },
  "val_sonnet_variants": {

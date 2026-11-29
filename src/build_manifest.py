@@ -7,6 +7,9 @@ from scipy import stats
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 runs = []
+# Slurm job that produced each Claude-agent checkpoint (iteration 11 provenance repair: s0-2 + c05 s0 rerun live in 2344465)
+AGENT_JOB = {("claude_agent", 0): 2344465, ("claude_agent", 1): 2344465, ("claude_agent", 2): 2344465, ("claude_c05", 0): 2344465,
+             ("claude_agent", 3): 2344426, ("claude_agent", 4): 2344426, ("claude_agent", 5): 2344426}
 for f in sorted(glob.glob(os.path.join(ROOT, "results/runs/*.json"))):
     d = json.load(open(f))
     if not os.path.exists(os.path.join(ROOT, d["checkpoint"])):
@@ -19,7 +22,8 @@ for f in sorted(glob.glob(os.path.join(ROOT, "results/runs/*.json"))):
                      checkpoint=d["checkpoint"], token_budget=d["token_budget"], tokens_processed_total=d["tokens_processed_total"],
                      decision_log=d["decision_log"], paired_with=("claude_agent" if d["arm_type"] == "frozen" else None),
                      val_loss=d["val_loss"], notes=f"final_mode={d['final_mode']}; start={d['start_recipe']}; final={d['final_recipe']}; "
-                     f"gpu={d['gpu']}; wall_s={d['wall_s']}" + (f"; agent_model={','.join(models)}; replayed_decisions={n_rep}" if models else "")))
+                     f"gpu={d['gpu']}; wall_s={d['wall_s']}" + (f"; agent_model={','.join(models)}; replayed_decisions={n_rep}" if models else "")
+                     + (f"; job={AGENT_JOB[(d['arm'], d['seed'])]}" if (d["arm"], d["seed"]) in AGENT_JOB else "")))
 json.dump(dict(runs=runs), open(os.path.join(ROOT, "results/final_runs.json"), "w"), indent=1)
 
 by = {}

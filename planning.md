@@ -198,3 +198,17 @@ decision log now records them.
 - Pre-declared rule: all 6 Opus seeds enter the manifest as `primary: true` whatever their loss. There are no reruns on
   loss and no seed dropping on loss. An infrastructure failure may be resubmitted once and is logged. Opus and Sonnet
   seeds are not compared to decide what to keep.
+
+## Iteration 11 design note (provenance repair; preflight 2344455, failed array 2344459, array 2344465)
+- Why: the agent s0-2 checkpoints on disk were the iteration-8 Sonnet-replay weights (md5 = archive_iter8_replay_sonnet), and
+  the decision logs next to them were Opus iteration-10 logs (T18/T19/T24). The claude_c05 s0 checkpoint had the same defect
+  (md5 187069ab = Sonnet archive). This is a validity repair, not a tuning step.
+- Change: none to the agent, prompt, flags, budget or start recipe. Re-ran claude_agent s0-2 + claude_c05 s0 LIVE with
+  claude-opus-5-5 (scripts/runs_opus_s012.txt = lines 1-3, 7 of runs_opus_live.txt). Small code additions:
+  src/opus_live_report.py asserts that no scored Claude ckpt md5 equals any archived Sonnet ckpt md5; src/build_manifest.py
+  adds the producing job id to the notes of each agent run.
+- Pre-declared: the new seeds are primary whatever their loss; one infrastructure resubmit was allowed. It was used once:
+  array 2344459 died on j004-ds with "user env retrieval failed" before training, and was resubmitted as 2344465 with
+  j004-ds excluded.
+- Outcome (validation, n = 6 all live Opus): +0.0074 [0.002, 0.013] vs static (5/6 seeds; s2 chose 1.5e-3 and lost by
+  0.0016), +0.0336 [0.024, 0.043] vs frozen, 18/66 non-default. All md5/provenance checks pass.

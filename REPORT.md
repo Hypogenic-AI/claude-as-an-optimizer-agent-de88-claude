@@ -6,7 +6,98 @@
 > design and protocol, and reports behaviour from the decision logs. The only loss numbers here are **validation-split**
 > statistics the harness logged (`results/analysis.json`); held-out test results come only from the scorer and are authoritative.
 
-## Main result: live Claude Opus 5.5, 6 paired seeds (iteration 10; preflight job 2344425, array 2344426)
+## Iteration 11: provenance repair (current scored state; preflight 2344455, array 2344465)
+
+**Why the rerun was needed.** The manifest of iteration 10 paired Opus decision logs with checkpoints from a different run.
+- When iteration 10 was rejected, the harness state was restored, and `results/ckpt/claude_agent_gpt2_small_s{0,1,2}.pt` came
+  back as the **iteration-8 Sonnet-replay weights**. Their md5s were `4b7a2c3d…`, `0fc4c4cb…` and `7db2489f…`, byte-identical
+  to `results/archive_iter8_replay_sonnet/ckpt/`, and their mtimes were 2026-11-28 21:55–22:26.
+- They did not match the Opus checkpoints in `results/md5/opus_live_after.md5`. The decision logs and run JSONs for s0–2
+  were the iteration-10 Opus ones. This violated T18/T19 and was flagged in T24.
+- **The same defect was found for `claude_c05` s0.** Its checkpoint on disk (`187069ab…`) equalled the archived Sonnet c05
+  checkpoint, not the Opus one (`c6088a88…`), while its decision log held 19 Opus lines.
+- The proposal had listed c05 as "keep fixed". However, it is a scored agent arm in the manifest, and its checkpoint did not
+  match its log. It was therefore rerun live in the same array, with its unchanged iteration-10 flags (4th task). This is the
+  **one deviation** from the proposal.
+- The iteration-10 Opus s0–2 and c05 weights were no longer on disk, so they could not be restored, only regenerated.
+
+**What ran.**
+- **Archive.** Before the run, the iteration-10 Opus s0–2 and c05 logs (`decisions/`, `runs/`, `agent_raw/`) were copied to
+  `results/archive_iter10_opus_s012_logs/`, with `MD5SUMS`.
+  - The stale checkpoints were verified md5-identical to `results/archive_iter8_replay_sonnet/ckpt/`; their md5s are in
+    `results/md5/opus_s012_before_stale.md5`.
+  - The md5s of the 17 checkpoints that were not to be retrained (14 non-agent + agent s3–5) are in
+    `results/md5/opus_s012_before.md5`.
+- **Preflight.** Job 2344455 made a one-token `claude -p --model claude-opus-5-5` call on j005-ds and returned "OK".
+- **Run list.** `scripts/runs_opus_s012.txt` holds lines 1–3 and 7 of `scripts/runs_opus_live.txt`, unchanged.
+  - `claude_agent` s0–2 use `--cadence 0.1 --extra_decision_fracs 0.03,1.0 --final_review --final_at_end --ema_extra_betas
+    0.99,0.995 --lr_prior --probe_min_frac 0.08 --uw_fix --model claude-opus-5-5`.
+  - `claude_c05` s0 uses `--cadence 0.05 --model claude-opus-5-5`.
+  - No `--replay_decisions` was used.
+- **Sbatch.** `scripts/run_opus_live.sbatch` with `--array=0-3` and `RUNS_FILE=scripts/runs_opus_s012.txt`. Time 1h45,
+  A40/L40S excluded, no node pinning.
+- **Infrastructure failure, resubmitted once.** The first submission (array 2344459) placed all 4 tasks on j004-ds.
+  - Each task failed Slurm's "user env retrieval" within 2 s and was requeued and held. No training ran and Claude was not
+    called.
+  - The array was cancelled and resubmitted once as **array 2344465**, with j004-ds added to `--exclude`. The failure is
+    logged in `dsi-slurm-artifacts/2344459/job.json`.
+- **Array 2344465.** All 4 tasks COMPLETED with exit 0:0 on the first try:
+  - s0 on g002 (A100, 39:40);
+  - s1 on o001 (H200, 18:29);
+  - s2 on h002 (A100, 41:25);
+  - c05 on o001 (H200, 19:07).
+
+**Post-run checks** (all passed; `results/opus_live_report.json`, which now asserts every check):
+- Every run processed `tokens_processed_total` = 300,023,808.
+- Every s0–2 decision line (33) and c05 decision line (19) has `agent_backend: "claude_cli"` and `model: "claude-opus-5-5"`.
+  None has `replayed: true`, and there are no CLI errors in `agent_raw/`.
+- **New checkpoints.** The mtimes are 2026-11-29 02:27–02:50 UTC, after the 02:01:10 UTC submission. The md5s are
+  `f7b2cee9…`, `579e7b98…`, `6679b730…` and c05 `054ebc64…` (`results/md5/opus_s012_new.md5`). They differ from every archived
+  Sonnet checkpoint.
+- **New check in `src/opus_live_report.py`.** `no_ckpt_equals_archived_sonnet` compares all 7 scored Claude checkpoints
+  against the 7 Sonnet checkpoints in `archive_iter8_replay_sonnet/` and `archive_seeds345_sonnet_live/`. It returns True.
+- **Untouched checkpoints.** The 14 non-agent checkpoints and agent s3–5 are md5-identical before and after the array
+  (`results/md5/opus_s012_{before,after}.md5`).
+- **Manifest.** `results/final_runs.json` notes record `agent_model=claude-opus-5-5; replayed_decisions=0; job=<id>` for
+  every agent run: 2344465 for s0–2 and c05, 2344426 for s3–5.
+- **All scored Claude agent checkpoints are now live Opus.** For s0–5 and c05 s0, the checkpoint, decision log and run JSON
+  come from the same live run.
+
+**Pre-declared rule (kept).** The three new seeds entered the manifest as `primary: true` regardless of their loss. They
+were not rerun on loss, no seed was dropped, and the new seeds were not compared with the old ones to decide what to keep.
+
+**New per-seed decisions.** Every decision not listed was `continue`. No probe, rollback or wd/clip change was made.
+
+| seed | GPU | 3% | decay moves | end (p = 1.0) | val |
+|---|---|---|---|---|---|
+| 0 | A100 | `set_lr` 1.2e-3 | 10%: decay at 60%, linear, floor 0 | EMA β 0.99 | 3.87049 |
+| 1 | H200 | `set_lr` 1.2e-3 + decay at 75% (compound) | 30%: moved to 65%, linear, floor 0 | EMA β 0.99 | 3.87037 |
+| 2 | A100 | `set_lr` **1.5e-3** | 10%: decay at 70%; 50%: moved to 60%, linear, floor 0 | EMA β 0.99 | 3.89104 |
+| c05 | H200 | (5%) decay at 75%, floor 0.02 | 40%: moved to 65%; 50%: decay "now" (floor 0.02) | EMA | 3.88782 |
+
+- The behaviour matches iteration 10: an LR raise at 3%, a linear decay to floor 0 from 60–75%, and EMA β 0.99 at the end.
+- Seed 2 is the first Opus seed to choose peak LR 1.5e-3, the same peak LR as the static recipe. It is also the only seed
+  that is worse than static.
+- **Non-default fraction.** 18 of 66 primary decisions (0.273) were non-default; iteration 10 had 17/66. c05 made 4 of 19.
+
+**Validation-split statistics, n = 6, all live Opus** (`results/analysis.json`; other − agent, so > 0 means the agent is
+lower):
+
+| comparison | s0, s1, s2, s3, s4, s5 | mean | 95% t-CI | p |
+|---|---|---|---|---|
+| vs frozen | +0.0379, +0.0325, +0.0180, +0.0327, +0.0347, +0.0460 | **+0.0336** | [+0.024, +0.043] | 3e-4 |
+| vs static `adamw_wsd_lr1.5e-3` | +0.0088, +0.0128, −0.0016, +0.0085, +0.0053, +0.0107 | **+0.0074** | [+0.002, +0.013] | 0.016 |
+
+- **Against iteration 10.** The gain over static fell from +0.0091 to +0.0074, and the gain over frozen from +0.0353 to
+  +0.0336.
+- **Seeds.** The agent beats static on 5 of 6 seeds (s2 by −0.0016) and frozen on 6 of 6.
+- **Size of the change.** The iteration-10 Opus draws of s0–2 had val 3.87588 / 3.86946 / 3.87675, archived. The new draws
+  differ by −0.005, +0.001 and +0.014. This is the run-to-run plus agent-sampling variance described in T16/T21.
+- **Not rerun away.** The drop is reported as observed. Held-out test numbers come only from the external scorer.
+- The iteration-10 section below keeps its original per-seed table for s0–2, but those three trajectories and their
+  numbers are **superseded** by this section. Its s3–5 rows are still current.
+
+## Main result: live Claude Opus 5.5, 6 paired seeds (iteration 10, s0–2 superseded by iteration 11 above; preflight job 2344425, array 2344426)
 
 This section is the agent's **main result**. Everything further down (iteration 8 and earlier) used `claude-sonnet-5-5`.
 Those sections are kept as **variants**:
@@ -77,6 +168,8 @@ was made. At the end decision, every seed ran the free `ema_eval`/`avg_eval` too
   - It made 2 of 19 decisions non-default, and its val was 3.88471.
 
 **Validation-split paired comparison** (`results/analysis.json`, n = 6 paired seeds; other − agent, so > 0 means the agent is lower):
+
+*(Iteration-10 numbers, superseded for s0–2; current n = 6 statistics are in the Iteration 11 section above.)*
 
 | comparison | s0, s1, s2, s3, s4, s5 | mean | 95% t-CI | p |
 |---|---|---|---|---|
@@ -582,7 +675,14 @@ the held-out test is for the scorer to decide.
 - **Session time.** The 300M-token runs (about 46 min each) pushed the session past its 60-min limit.
 
 ## 8. Conclusions and next steps
-**Iteration 10 (main result).** Run fully live with Claude Opus 5.5 on 6 paired seeds, the agent consistently raised the
+**Iteration 11 (current scored state).** This is a provenance repair. The stale Sonnet-replay checkpoints of agent s0–2,
+and the stale Sonnet c05 s0 checkpoint, were regenerated with fresh live Opus runs (array 2344465). Every scored Claude
+checkpoint now matches its live Opus decision log and run JSON, and the md5s are verified. On validation, the n = 6
+all-live-Opus arm is ahead of static by +0.0074 (CI [+0.002, +0.013], 5/6 seeds) and ahead of frozen by +0.0336 (6/6 seeds).
+This is a little below iteration 10 (+0.0091 / +0.0353), which is consistent with draw-to-draw noise. It was reported, not
+rerun.
+
+**Iteration 10.** Run fully live with Claude Opus 5.5 on 6 paired seeds, the agent consistently raised the
 peak LR at 3% (1.0–1.2e-3), set a linear decay from 60–75% to 0 (0.02 on one seed) by the 30% decision at the latest,
 and chose EMA β 0.99 at the end of budget. On validation it is ahead of frozen on 6/6 seeds (+0.0353) and of the static
 WSD recipe on 6/6 seeds (+0.0091, CI [+0.005, +0.013]). The gain over static is about half the replayed-Sonnet figure,
