@@ -176,3 +176,25 @@ decision log now records them.
   (> +0.0140), 2/3 seeds beat iteration 6, and non-default was 9/33, so the run was KEPT. Fidelity: the trajectory is not
   bit-reproducible (90% drift 0.0054 / 0.0022 / 0.0031), so most of the change against iteration 6 is noise
   (REPORT 5.000).
+
+## Iteration 10 design note (fully live Claude Opus 5.5 primary arm, n = 6 paired seeds; preflight 2344425, array 2344426)
+- Why: two user methodology rules. T18: the primary arm must call Claude live at every decision (no replay, no choosing
+  among sampled trajectories). T19: every Claude agent arm must use `claude-opus-5-5`. The iteration-8 primary was Sonnet
+  with decisions 0-9 replayed, so it violates both. This iteration is about validity, not a higher number.
+- Code: only the `--model` default in `src/harness.py` (now `claude-opus-5-5`). Every agent line also passes `--model
+  claude-opus-5-5` explicitly. Prompt, flags, action space, budget and start recipe are unchanged. `--replay_decisions`
+  stays in the code but is not used by any reported arm.
+- Run list `scripts/runs_opus_live.txt` (7 tasks): `claude_agent` s0-5 with the attempt-1 live flags (`--cadence 0.1
+  --extra_decision_fracs 0.03,1.0 --final_review --final_at_end --ema_extra_betas 0.99,0.995 --lr_prior --probe_min_frac
+  0.08 --uw_fix`, 11 live decisions), plus `claude_c05` s0 with its original flags. Sbatch: `scripts/run_opus_live.sbatch`
+  (time 1h45, A40/L40S excluded, no pinning).
+- Preflight: a one-token `claude -p --model claude-opus-5-5` call inside a Slurm job (`scripts/check_opus.sbatch`) succeeded
+  on j005-ds (`canonicalModel: claude-opus-5-5`).
+- Reuse, no retraining: frozen and static s3-5 come from attempt 1 (commit 46349cd, array 2344317). Their on-disk
+  checkpoint md5s equal `results/md5/seeds345_new.md5`, the mtimes predate the commit, and the run JSONs have 300,023,808
+  tokens. Frozen/static/rule/random s0-2 are unchanged.
+- Archives: `results/archive_iter8_replay_sonnet/` (iter-8 replay ckpts/logs + Sonnet c05 s0) and
+  `results/archive_seeds345_sonnet_live/` (attempt-1 live Sonnet s3-5). md5 lists: `results/md5/opus_live_{before,after}.md5`.
+- Pre-declared rule: all 6 Opus seeds enter the manifest as `primary: true` whatever their loss. There are no reruns on
+  loss and no seed dropping on loss. An infrastructure failure may be resubmitted once and is logged. Opus and Sonnet
+  seeds are not compared to decide what to keep.

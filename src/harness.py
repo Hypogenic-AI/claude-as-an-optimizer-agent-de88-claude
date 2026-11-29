@@ -623,7 +623,7 @@ def main():
                     help="agent only: directory with decisions/ and agent_raw/ logs of an earlier run (plus job.json); every decision "
                          "except the last re-issues the logged response for the same index instead of calling the CLI (hard failure on mismatch)")
     ap.add_argument("--replay_arm", default="claude_agent", help="arm name of the replay source logs")
-    ap.add_argument("--model", default="claude-sonnet-5-5")
+    ap.add_argument("--model", default="claude-opus-5-5")
     ap.add_argument("--budget_steps", type=int, default=None)
     ap.add_argument("--out_dir", default="results")
     a = ap.parse_args()

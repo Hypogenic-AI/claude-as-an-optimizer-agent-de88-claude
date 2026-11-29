@@ -6,7 +6,99 @@
 > design and protocol, and reports behaviour from the decision logs. The only loss numbers here are **validation-split**
 > statistics the harness logged (`results/analysis.json`); held-out test results come only from the scorer and are authoritative.
 
-> **Iteration 8 (this version): replay of iteration 6 with a live end-of-budget finalization.** The three primary
+## Main result: live Claude Opus 5.5, 6 paired seeds (iteration 10; preflight job 2344425, array 2344426)
+
+This section is the agent's **main result**. Everything further down (iteration 8 and earlier) used `claude-sonnet-5-5`.
+Those sections are kept as **variants**:
+- **Iteration 8** is a **replay variant (Sonnet)**: decisions 0–9 were re-issued from an iteration-6 log.
+- **Sonnet live seeds 3–5** (rejected attempt, commit 46349cd) and **iterations 1–6** form a **model-comparison variant**.
+
+Two user methodology rules apply:
+- **T18:** the primary arm calls Claude live at every decision. There is no replay and no choosing among sampled runs.
+- **T19:** every Claude agent arm uses `claude-opus-5-5`.
+
+**Held-out test numbers come only from the external scorer and are authoritative.** The numbers below are on the
+agent-visible validation split.
+
+**What ran.**
+- **Preflight.** Job 2344425 (`scripts/check_opus.sbatch`) made a one-token `claude -p --model claude-opus-5-5` call on
+  compute node j005-ds. It succeeded, and the CLI reported `canonicalModel: claude-opus-5-5`.
+- **Main array.** Array 2344426 (`scripts/run_opus_live.sbatch`, run list `scripts/runs_opus_live.txt`) ran 7 tasks, and all
+  7 COMPLETED on the first submission. There were no resubmissions, no CLI errors in `results/agent_raw/`, and no seeds were
+  dropped.
+  - `claude_agent` seeds 0–5. Each seed made 11 live decisions, at 3%, every 10% from 10% to 90%, and at the end of budget
+    (p = 1.0).
+  - `claude_c05` seed 0, with 19 decisions.
+- **Flags.** The flags are exactly those of the attempt-1 live runs (`--cadence 0.1 --extra_decision_fracs 0.03,1.0
+  --final_review --final_at_end --ema_extra_betas 0.99,0.995 --lr_prior --probe_min_frac 0.08 --uw_fix`), plus
+  `--model claude-opus-5-5`. The transferred start recipe was used, and no `--replay_decisions`.
+- **Code change.** The only change is the default of `--model` in `src/harness.py`, which is now `claude-opus-5-5`.
+- **GPUs.** A100 80GB PCIe for s0, s1, s3, s5 and c05; H200 for s2 and s4. Wall time was 20–46 min per task.
+- **Agent latency.** Opus took 88–98 s of agent wall time per seed, across 11 decisions. All Opus calls together
+  (`agent_raw`) cost $8.79 of API usage.
+- **Provenance check** (`src/opus_live_report.py` → `results/opus_live_report.json`). All 66 primary decision lines have
+  `agent_backend: "claude_cli"` and `model: "claude-opus-5-5"`, and none has `replayed: true`. Every run processed exactly
+  300,023,808 tokens. The manifest notes record `agent_model` and `replayed_decisions=0` for every agent run.
+- **Other arms reused, not retrained.** Frozen, static, rule and random do not call Claude, so they were not rerun.
+  - Frozen and static seeds 3–5 come from attempt 1 (array 2344317, restored from commit 46349cd). Their checkpoint md5s
+    equal `results/md5/seeds345_new.md5`, their mtimes predate that commit, and each processed 300,023,808 tokens.
+  - All 14 non-agent checkpoints are md5-identical before and after this array (`results/md5/opus_live_{before,after}.md5`).
+- **Pre-declared rule.** All 6 Opus seeds count as primary regardless of loss. Opus and Sonnet seeds were not compared to
+  decide what to keep.
+
+**Per-seed decisions.** Every decision not listed was `continue`. No `branch_probe`, rollback, or wd/clip/batch/β2 change
+was made. At the end decision, every seed ran the free `ema_eval`/`avg_eval` tools.
+
+| seed | GPU | 3% | decay move | end (p = 1.0) | final recipe |
+|---|---|---|---|---|---|
+| 0 | A100 | `set_lr` 1.2e-3 | 10%: decay at 75%, linear, floor 0 | EMA β 0.99 | 1.2e-3, decay 75%→0 |
+| 1 | A100 | `set_lr` 1.2e-3 | 10%: decay at 72%, linear, floor 0 | EMA β 0.99 | 1.2e-3, decay 72%→0 |
+| 2 | H200 | `set_lr` 1.2e-3 + decay at 70% (compound) | 30%: moved to 60%, linear, floor 0 | EMA β 0.99 | 1.2e-3, decay 60%→0 |
+| 3 | A100 | `set_lr` 1.0e-3 | 10%: decay at 60%, linear, floor 0 | EMA β 0.99 | 1.0e-3, decay 60%→0 |
+| 4 | H200 | `set_lr` 1.0e-3 | 10%: decay at 60%, linear, floor 0.02 | EMA β 0.99 | 1.0e-3, decay 60%→0.02 |
+| 5 | A100 | `set_lr` 1.2e-3 + decay at 60% (compound) | (none later) | EMA β 0.99 | 1.2e-3, decay 60%→0 |
+
+- **Consistency.** Opus behaved more consistently than live Sonnet:
+  - every seed chose a linear decay;
+  - the decay floor was 0 on five seeds and 0.02 on s4;
+  - the decay started between 60% and 75%;
+  - every seed fixed its decay by the 30% decision at the latest.
+
+  Live Sonnet seed 5 instead chose a cosine decay with floor 0.05 at 20%.
+- **LR.** No Opus seed revisited the LR after 3%.
+- **End decision.** Every seed picked EMA β 0.99, which was the best candidate on the final validation split for all six
+  seeds. It beat the last weights by 0.0015–0.0041 and EMA β 0.98 by 0.0001–0.0026.
+- **Non-default fraction.** 17 of 66 decisions (0.258) were non-default. Seed 5 issued its LR and decay ops as one compound
+  decision, so it has 2 non-default decisions instead of 3.
+- **`claude_c05` (Opus, 5% cadence, 1 seed).**
+  - At 5% it moved the decay to 65% (floor 0.02). It never raised the LR, so it stayed at 6e-4.
+  - At 55% it restarted the decay "now" (floor 0.02).
+  - It kept the last weights.
+  - It made 2 of 19 decisions non-default, and its val was 3.88471.
+
+**Validation-split paired comparison** (`results/analysis.json`, n = 6 paired seeds; other − agent, so > 0 means the agent is lower):
+
+| comparison | s0, s1, s2, s3, s4, s5 | mean | 95% t-CI | p |
+|---|---|---|---|---|
+| vs frozen | +0.0325, +0.0334, +0.0323, +0.0327, +0.0347, +0.0460 | **+0.0353** | [+0.030, +0.041] | 2e-5 |
+| vs static `adamw_wsd_lr1.5e-3` | +0.0034, +0.0137, +0.0127, +0.0085, +0.0053, +0.0107 | **+0.0091** | [+0.005, +0.013] | 0.003 |
+
+- **Static and frozen.** The Opus agent is below the static recipe on **6 of 6** seeds, and below frozen on 6 of 6.
+- **Agent val per seed.** 3.87588 / 3.86946 / 3.87675 / 3.87862 / 3.88164 / 3.86591.
+- **Compared with the parent.** The gain over static is smaller than the replayed-Sonnet iteration-8 figure of +0.0166 on
+  s0–2. It is similar to the live Sonnet seeds 3–5, which gave +0.0078 on validation. This fits whiteboard note T21: the
+  replayed and tuned seeds overstated the gain.
+- **Spread.** The spread across seeds is smaller than for live Sonnet, and the CI excludes 0.
+- **Sources of the gain.** The gain over frozen comes from the LR increase at 3% and the earlier, longer decay. The gain
+  over static is about 0.009 on validation. The scorer's held-out test numbers decide both.
+
+**Model-comparison variant (Sonnet, validation only, from archives).** These numbers are for comparison and were not used
+to choose anything.
+- **Iteration 8 replay variant** (`results/archive_iter8_replay_sonnet/`, s0–2): +0.0166 vs static and +0.0394 vs frozen.
+- **Live Sonnet seeds 3–5** (`results/archive_seeds345_sonnet_live/`): +0.0140, +0.0107 and −0.0012 vs static (mean
+  +0.0078), and +0.0375 vs frozen.
+
+> **Iteration 8 — replay variant (Sonnet), not the agent's main result** (T18). Replay of iteration 6 with a live end-of-budget finalization. The three primary
 > `claude_agent` seeds were rerun (Slurm jobs 2344251 = s0, 2344252 = s1/s2) with `--replay_decisions results/archive_iter6_agent`.
 > - **Replayed, not live: decisions 0–9 (3%, 10%, …, 90%).** These were **not** new LLM calls. Each re-issues the response that
 >   `claude-sonnet-5-5` returned through the Claude CLI for the same decision index in iteration-6 job 2343684 (ops, hypothesis,
@@ -18,7 +110,8 @@
 > - Iteration 6's 97% decision was dropped. Iteration-6 artifacts are in `results/archive_iter6_agent/` and iteration-8 logs in
 >   `results/archive_iter8_agent/`. Non-agent artifacts are md5-identical before and after the run.
 > - The pre-declared rule was met (validation vs static +0.0166 > +0.0140; 2/3 seeds lower than iteration 6; 9/33 non-default),
->   so these are now the primary agent checkpoints. Section 5.000 has the fidelity caveat: training is not bit-reproducible,
+>   so these became the iteration-8 primary checkpoints. Under the user rules T18/T19 they are now only a replay variant; the
+>   checkpoints are archived in `results/archive_iter8_replay_sonnet/`. Section 5.000 has the fidelity caveat: training is not bit-reproducible,
 >   so most of the per-seed change against iteration 6 is trajectory noise, not the finalization.
 >
 > **Iteration 6.** The three primary `claude_agent` seeds were rerun once more (Slurm array 2343684) with
@@ -120,7 +213,7 @@ found Claude answering "continue" at every decision. This study builds in the fi
 | Actions | set_lr, start_decay (time/shape/floor), set_wd, set_clip, set_batch, set_beta2, rollback, set_final_weights (last/EMA/avg_last_k); any list = compound | same |
 | Cadence | 3% (right after warmup) + every 10% (10 decisions) | every 5% (19 decisions) |
 | LR prior block | yes (see below) | no (iteration-1 prompt) |
-| Model | `claude-sonnet-5-5` via `claude -p --output-format json` | same |
+| Model | `claude-opus-5-5` via `claude -p --output-format json` (iteration 10, main result); iterations 1–8 used `claude-sonnet-5-5` (variants) | same |
 
 **LR prior-evidence block (iteration 2, `Claude._lr_prior_text` in `src/controllers.py`).** It is labelled "not from this
 run" and contains three parts:
@@ -136,18 +229,19 @@ The block contains no number from the 300M static arm, the held-out test or the 
 extra decision point is gated behind a flag that defaults to empty. Decision points are sorted, and `decision_index` stays
 contiguous.
 
-Sonnet was chosen over Opus for latency: training stalls while the agent thinks. Every raw CLI response, with usage and cost,
+Iterations 1–8 used Sonnet for latency (training stalls while the agent thinks). Under the user rule T19 every reported
+Claude arm now uses Opus 5.5; Opus took about 8–9 s per decision, about 90 s per run. Every raw CLI response, with usage and cost,
 is saved in `results/agent_raw/`.
 
 ### Arms
 | Arm | Type | Seeds | Start recipe |
 |---|---|---|---|
-| claude_agent (primary) | agent | 0,1,2 | transferred: peak LR 6e-4, wd 0.1, clip 1, decay last 10% to 0.1× |
-| frozen (paired_with claude_agent) | frozen | 0,1,2 | transferred; every decision = continue |
-| adamw_wsd_lr1.5e-3 | static | 0,1,2 | peak LR 1.5e-3, wd 0.1, clip 1, linear decay over last 40% to 0 |
+| claude_agent (primary, live Opus 5.5) | agent | 0–5 | transferred: peak LR 6e-4, wd 0.1, clip 1, decay last 10% to 0.1× |
+| frozen (paired_with claude_agent) | frozen | 0–5 | transferred; every decision = continue |
+| adamw_wsd_lr1.5e-3 | static | 0–5 | peak LR 1.5e-3, wd 0.1, clip 1, linear decay over last 40% to 0 |
 | rule | rule | 0 | transferred; plateau → LR×0.7, spike → rollback + LR×0.5, decay at 60%, EMA finish if better |
 | random | random | 0 | transferred; random action with p=0.5 at each decision |
-| claude_c05 | agent (non-primary) | 0 | transferred; 5% cadence |
+| claude_c05 (live Opus 5.5) | agent (non-primary) | 0 | transferred; 5% cadence |
 
 The static LR was not swept at 300M (time). It was chosen from common small-batch AdamW practice for 124M models.
 (Correction: an earlier version of this report said the attempt-1 6.5M-token sweep favoured higher LRs. It did not: in that
@@ -172,7 +266,7 @@ agent tokens and wall time), and `figures/curves_seed0.png` (training-loss and a
 
 Agent behaviour (qualitative, from `results/decisions/`): see Section 5.1.
 
-### 5.000 Iteration 8 (current primary `claude_agent`): iteration-6 decisions replayed, live end-of-budget finalization (jobs 2344251, 2344252)
+### 5.000 Iteration 8 — replay variant (Sonnet; superseded as primary by the live Opus run above): iteration-6 decisions replayed, live end-of-budget finalization (jobs 2344251, 2344252)
 **Design.** This iteration holds the trajectory decisions fixed and changes only the finalization. Attempt 7b had shown
 that a full live rerun resamples the trajectory, and that the noise (about 0.01) hides a finalization gain of about 0.001–0.002.
 - **Finalization code.** Ported verbatim from the rejected attempt 7b (commit 01290898): `--final_at_end`, `--ema_extra_betas`,
@@ -470,7 +564,7 @@ the held-out test is for the scorer to decide.
 ## 7. Limitations
 - **Static baseline not tuned at the full budget.** It is one plausible strong recipe. The "gain over best static" therefore
   measures beating this recipe, not a sweep optimum.
-- **Few seeds for the controls.** n = 3 for agent, frozen and static, and n = 1 for rule, random and the 5% variant. Effects
+- **Few seeds for the controls.** n = 6 for agent, frozen and static (iteration 10), and n = 1 for rule, random and the 5% variant. Effects
   smaller than the seed-to-seed spread cannot be resolved.
 - **Not run at 300M:**
   - the Llama-style transfer arm;
@@ -478,10 +572,22 @@ the held-out test is for the scorer to decide.
   - the no-tools and stateless design variants.
 
   Attempt-1 versions of these exist only at 6.5M tokens (`results/archive_6M/`), which the idea says do not count.
-- **Agent model.** Sonnet 5.5, chosen for latency. Opus might decide differently.
+- **Agent model.** The main result uses Opus 5.5 (one live sample per seed). Sonnet results are a model-comparison variant
+  only; they were run on different (partly replayed) trajectories, so the Opus–Sonnet difference is not a controlled comparison.
+- **Mixed hardware and reused controls.** Opus seeds ran on A100 or H200 as scheduled; frozen/static s3–5 ran on H200 in an
+  earlier array. Training is not bit-reproducible (about 0.002–0.005 val noise at matched settings), which applies to every
+  paired difference.
+- **Opus `claude_c05`** never raised the LR (no `--lr_prior`, no 3% decision, as in its original design), so it is not
+  comparable with the primary arm on LR behaviour.
 - **Session time.** The 300M-token runs (about 46 min each) pushed the session past its 60-min limit.
 
 ## 8. Conclusions and next steps
+**Iteration 10 (main result).** Run fully live with Claude Opus 5.5 on 6 paired seeds, the agent consistently raised the
+peak LR at 3% (1.0–1.2e-3), set a linear decay from 60–75% to 0 (0.02 on one seed) by the 30% decision at the latest,
+and chose EMA β 0.99 at the end of budget. On validation it is ahead of frozen on 6/6 seeds (+0.0353) and of the static
+WSD recipe on 6/6 seeds (+0.0091, CI [+0.005, +0.013]). The gain over static is about half the replayed-Sonnet figure,
+which confirms that the replay/tuned seeds overstated it. The held-out test scores from the scorer are authoritative.
+
 **Iteration 8.** Re-issuing iteration 6's logged decisions and making only the end-of-budget finalization live works
 mechanically, with hard provenance checks. Every seed chose EMA β = 0.99 at the true end of budget, the best candidate on both
 validation splits, for −0.0014 per seed against EMA-0.98. However, the trajectory itself is not bit-reproducible on matched

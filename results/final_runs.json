@@ -43,6 +43,48 @@
    "notes": "final_mode={'mode': 'last'}; start={'peak_lr': 0.0015, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.6, 'decay_shape': 'linear', 'min_lr_ratio': 0.0}; final={'peak_lr': 0.0015, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.6, 'decay_shape': 'linear', 'min_lr_ratio': 0.0}; gpu=NVIDIA H200; wall_s=1726.2"
   },
   {
+   "arm": "adamw_wsd_lr1.5e-3",
+   "arm_type": "static",
+   "primary": false,
+   "arch": "gpt2_small",
+   "seed": 3,
+   "checkpoint": "results/ckpt/adamw_wsd_lr1.5e-3_gpt2_small_s3.pt",
+   "token_budget": 300023808,
+   "tokens_processed_total": 300023808,
+   "decision_log": null,
+   "paired_with": null,
+   "val_loss": 3.88707,
+   "notes": "final_mode={'mode': 'last'}; start={'peak_lr': 0.0015, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.6, 'decay_shape': 'linear', 'min_lr_ratio': 0.0}; final={'peak_lr': 0.0015, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.6, 'decay_shape': 'linear', 'min_lr_ratio': 0.0}; gpu=NVIDIA H200; wall_s=793.9"
+  },
+  {
+   "arm": "adamw_wsd_lr1.5e-3",
+   "arm_type": "static",
+   "primary": false,
+   "arch": "gpt2_small",
+   "seed": 4,
+   "checkpoint": "results/ckpt/adamw_wsd_lr1.5e-3_gpt2_small_s4.pt",
+   "token_budget": 300023808,
+   "tokens_processed_total": 300023808,
+   "decision_log": null,
+   "paired_with": null,
+   "val_loss": 3.88698,
+   "notes": "final_mode={'mode': 'last'}; start={'peak_lr': 0.0015, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.6, 'decay_shape': 'linear', 'min_lr_ratio': 0.0}; final={'peak_lr': 0.0015, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.6, 'decay_shape': 'linear', 'min_lr_ratio': 0.0}; gpu=NVIDIA H200; wall_s=801.3"
+  },
+  {
+   "arm": "adamw_wsd_lr1.5e-3",
+   "arm_type": "static",
+   "primary": false,
+   "arch": "gpt2_small",
+   "seed": 5,
+   "checkpoint": "results/ckpt/adamw_wsd_lr1.5e-3_gpt2_small_s5.pt",
+   "token_budget": 300023808,
+   "tokens_processed_total": 300023808,
+   "decision_log": null,
+   "paired_with": null,
+   "val_loss": 3.87664,
+   "notes": "final_mode={'mode': 'last'}; start={'peak_lr': 0.0015, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.6, 'decay_shape': 'linear', 'min_lr_ratio': 0.0}; final={'peak_lr': 0.0015, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.6, 'decay_shape': 'linear', 'min_lr_ratio': 0.0}; gpu=NVIDIA H200; wall_s=1388.4"
+  },
+  {
    "arm": "claude_agent",
    "arm_type": "agent",
    "primary": true,
@@ -53,8 +95,8 @@
    "tokens_processed_total": 300023808,
    "decision_log": "results/decisions/claude_agent_gpt2_small_s0.jsonl",
    "paired_with": null,
-   "val_loss": 3.87057,
-   "notes": "final_mode={'mode': 'ema', 'k': 2, 'beta': 0.99}; start={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; final={'peak_lr': 0.0012, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.6, 'decay_shape': 'linear', 'min_lr_ratio': 0.02}; gpu=NVIDIA A100 80GB PCIe; wall_s=2515.0"
+   "val_loss": 3.87588,
+   "notes": "final_mode={'mode': 'ema', 'k': 2, 'beta': 0.99}; start={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; final={'peak_lr': 0.0012, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.75, 'decay_shape': 'linear', 'min_lr_ratio': 0.0}; gpu=NVIDIA A100 80GB PCIe; wall_s=2701.9; agent_model=claude-opus-5-5; replayed_decisions=0"
   },
   {
    "arm": "claude_agent",
@@ -67,8 +109,8 @@
    "tokens_processed_total": 300023808,
    "decision_log": "results/decisions/claude_agent_gpt2_small_s1.jsonl",
    "paired_with": null,
-   "val_loss": 3.86754,
-   "notes": "final_mode={'mode': 'ema', 'k': 2, 'beta': 0.99}; start={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; final={'peak_lr': 0.0012, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.65, 'decay_shape': 'linear', 'min_lr_ratio': 0.02}; gpu=NVIDIA H200; wall_s=1301.7"
+   "val_loss": 3.86946,
+   "notes": "final_mode={'mode': 'ema', 'k': 2, 'beta': 0.99}; start={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; final={'peak_lr': 0.0012, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.72, 'decay_shape': 'linear', 'min_lr_ratio': 0.0}; gpu=NVIDIA A100 80GB PCIe; wall_s=2687.2; agent_model=claude-opus-5-5; replayed_decisions=0"
   },
   {
    "arm": "claude_agent",
@@ -81,8 +123,50 @@
    "tokens_processed_total": 300023808,
    "decision_log": "results/decisions/claude_agent_gpt2_small_s2.jsonl",
    "paired_with": null,
-   "val_loss": 3.86405,
-   "notes": "final_mode={'mode': 'ema', 'k': 2, 'beta': 0.99}; start={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; final={'peak_lr': 0.0012, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.6, 'decay_shape': 'linear', 'min_lr_ratio': 0.02}; gpu=NVIDIA H200; wall_s=1169.4"
+   "val_loss": 3.87675,
+   "notes": "final_mode={'mode': 'ema', 'k': 2, 'beta': 0.99}; start={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; final={'peak_lr': 0.0012, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.6, 'decay_shape': 'linear', 'min_lr_ratio': 0.0}; gpu=NVIDIA H200; wall_s=1622.7; agent_model=claude-opus-5-5; replayed_decisions=0"
+  },
+  {
+   "arm": "claude_agent",
+   "arm_type": "agent",
+   "primary": true,
+   "arch": "gpt2_small",
+   "seed": 3,
+   "checkpoint": "results/ckpt/claude_agent_gpt2_small_s3.pt",
+   "token_budget": 300023808,
+   "tokens_processed_total": 300023808,
+   "decision_log": "results/decisions/claude_agent_gpt2_small_s3.jsonl",
+   "paired_with": null,
+   "val_loss": 3.87862,
+   "notes": "final_mode={'mode': 'ema', 'k': 2, 'beta': 0.99}; start={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; final={'peak_lr': 0.001, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.6, 'decay_shape': 'linear', 'min_lr_ratio': 0.0}; gpu=NVIDIA A100 80GB PCIe; wall_s=2405.0; agent_model=claude-opus-5-5; replayed_decisions=0"
+  },
+  {
+   "arm": "claude_agent",
+   "arm_type": "agent",
+   "primary": true,
+   "arch": "gpt2_small",
+   "seed": 4,
+   "checkpoint": "results/ckpt/claude_agent_gpt2_small_s4.pt",
+   "token_budget": 300023808,
+   "tokens_processed_total": 300023808,
+   "decision_log": "results/decisions/claude_agent_gpt2_small_s4.jsonl",
+   "paired_with": null,
+   "val_loss": 3.88164,
+   "notes": "final_mode={'mode': 'ema', 'k': 2, 'beta': 0.99}; start={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; final={'peak_lr': 0.001, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.6, 'decay_shape': 'linear', 'min_lr_ratio': 0.02}; gpu=NVIDIA H200; wall_s=1209.5; agent_model=claude-opus-5-5; replayed_decisions=0"
+  },
+  {
+   "arm": "claude_agent",
+   "arm_type": "agent",
+   "primary": true,
+   "arch": "gpt2_small",
+   "seed": 5,
+   "checkpoint": "results/ckpt/claude_agent_gpt2_small_s5.pt",
+   "token_budget": 300023808,
+   "tokens_processed_total": 300023808,
+   "decision_log": "results/decisions/claude_agent_gpt2_small_s5.jsonl",
+   "paired_with": null,
+   "val_loss": 3.86591,
+   "notes": "final_mode={'mode': 'ema', 'k': 2, 'beta': 0.99}; start={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; final={'peak_lr': 0.0012, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.6, 'decay_shape': 'linear', 'min_lr_ratio': 0.0}; gpu=NVIDIA A100 80GB PCIe; wall_s=2382.6; agent_model=claude-opus-5-5; replayed_decisions=0"
   },
   {
    "arm": "claude_c05",
@@ -95,8 +179,8 @@
    "tokens_processed_total": 300023808,
    "decision_log": "results/decisions/claude_c05_gpt2_small_s0.jsonl",
    "paired_with": null,
-   "val_loss": 3.88288,
-   "notes": "final_mode={'mode': 'ema', 'k': 2}; start={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; final={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.65, 'decay_shape': 'linear', 'min_lr_ratio': 0.02}; gpu=NVIDIA A100 80GB PCIe; wall_s=2526.9"
+   "val_loss": 3.88471,
+   "notes": "final_mode={'mode': 'last'}; start={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; final={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.5500218435998252, 'decay_shape': 'linear', 'min_lr_ratio': 0.02}; gpu=NVIDIA A100 80GB PCIe; wall_s=2351.2; agent_model=claude-opus-5-5; replayed_decisions=0"
   },
   {
    "arm": "frozen",
@@ -139,6 +223,48 @@
    "paired_with": "claude_agent",
    "val_loss": 3.90902,
    "notes": "final_mode={'mode': 'last'}; start={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; final={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; gpu=NVIDIA A100 80GB PCIe; wall_s=2317.5"
+  },
+  {
+   "arm": "frozen",
+   "arm_type": "frozen",
+   "primary": false,
+   "arch": "gpt2_small",
+   "seed": 3,
+   "checkpoint": "results/ckpt/frozen_gpt2_small_s3.pt",
+   "token_budget": 300023808,
+   "tokens_processed_total": 300023808,
+   "decision_log": "results/decisions/frozen_gpt2_small_s3.jsonl",
+   "paired_with": "claude_agent",
+   "val_loss": 3.91132,
+   "notes": "final_mode={'mode': 'last'}; start={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; final={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; gpu=NVIDIA H200; wall_s=826.3"
+  },
+  {
+   "arm": "frozen",
+   "arm_type": "frozen",
+   "primary": false,
+   "arch": "gpt2_small",
+   "seed": 4,
+   "checkpoint": "results/ckpt/frozen_gpt2_small_s4.pt",
+   "token_budget": 300023808,
+   "tokens_processed_total": 300023808,
+   "decision_log": "results/decisions/frozen_gpt2_small_s4.jsonl",
+   "paired_with": "claude_agent",
+   "val_loss": 3.91632,
+   "notes": "final_mode={'mode': 'last'}; start={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; final={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; gpu=NVIDIA H200; wall_s=804.2"
+  },
+  {
+   "arm": "frozen",
+   "arm_type": "frozen",
+   "primary": false,
+   "arch": "gpt2_small",
+   "seed": 5,
+   "checkpoint": "results/ckpt/frozen_gpt2_small_s5.pt",
+   "token_budget": 300023808,
+   "tokens_processed_total": 300023808,
+   "decision_log": "results/decisions/frozen_gpt2_small_s5.jsonl",
+   "paired_with": "claude_agent",
+   "val_loss": 3.91188,
+   "notes": "final_mode={'mode': 'last'}; start={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; final={'peak_lr': 0.0006, 'wd': 0.1, 'clip': 1.0, 'decay_start': 0.9, 'decay_shape': 'linear', 'min_lr_ratio': 0.1}; gpu=NVIDIA H200; wall_s=825.6"
   },
   {
    "arm": "random",

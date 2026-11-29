@@ -11,141 +11,148 @@ You are working on an existing research project. The user has provided feedback 
 Experiment-stage modification only.
 
 ## Previous attempts from this node
-The parent is iteration 6 (Slurm array 2343684). Scored state:
-- gain_over_best_static 0.0159 (per seed 0.0139 / 0.0140 / 0.0199)
-- gain_over_frozen 0.0380
-- agent_nondefault_action_fraction 0.273 (9/33)
-- compute_budget_ratio 1.0
-- min_token_budget 300,023,808
+**attempt_1 (child 46349cd, REJECTED)**
 
-On every seed the iteration-6 agent did the same three things:
-- 3%: `set_lr` 1.2e-3.
-- 40%: `start_decay` at 60–65% (linear, floor 0.02).
-- 97%: `set_final_weights` EMA (β = 0.98).
+What it did:
+- Added paired seeds 3–5 for `claude_agent`, `frozen` and `adamw_wsd_lr1.5e-3` (Slurm array 2344317).
+- The new agent seeds were fully live, using Sonnet and the `--final_at_end` configuration.
+- Seeds 0–2 stayed as the parent's iteration-8 runs. Those replay iteration-6 decisions 0–9, and only the end decision was live.
 
-Both earlier attempts from this node were rejected because scored metrics did not change: the scorer restored the iteration-6 artifacts and scored them byte-identically.
+Scored result at n = 6:
+- `gain_over_best_static` 0.0125 (CI [0.0048, 0.0202]). The parent had 0.0171 at n = 3.
+- `gain_over_frozen` 0.0377.
+- `agent_nondefault_action_fraction` 0.273.
+- `compute_budget_ratio` 1.0 and `min_token_budget` 300,023,808.
+- It was rejected because no metric improved.
 
-- **attempt_1 (`--decay_prior`, rejected).**
-  - The prompt got a block of literature evidence on the cooldown.
-  - All seeds set the floor to 0, and none chose a sqrt shape.
-  - Seed 0 committed to a 35% cosine decay at the 10% decision.
-  - Validation mean vs static was +0.0108, below the +0.0140 bar.
-  - Lesson (T12): prompt evidence about trajectory knobs adds variance between seeds.
-- **attempt_2 (`--final_at_end` + `--ema_extra_betas 0.99,0.995`, rejected).**
-  - The mechanism worked. Every seed picked EMA β = 0.99, which was the best candidate on both the decision split and `vb_final`.
-  - Within each run, it was −0.0013 vs EMA-0.98 and about −0.002 vs the last weights.
-  - Validation mean vs static was still only +0.0094, because the full live rerun resampled the trajectories.
-  - Seed 2 issued exactly iteration 6's ops but ended 0.0087 worse, running on an A100 instead of iteration 6's H200.
-  - Lesson (T14): run-to-run noise (about 0.01) swamps a gain of about 0.001–0.002. Replay the logged iteration-6 decisions and change only the finalization.
+What the scorer shows about live vs. replayed seeds:
+- Live seeds against static: s3 +0.0117, s4 +0.0114, s5 +0.0006.
+- Replayed s0–2 against static: +0.011 to +0.023.
+- So fresh live seeds give about half the gain (whiteboard T20/T21).
+- s5's loss came from a cosine decay with floor 0.05 chosen at 20%.
+
+Artifacts from attempt_1 that can be reused:
+- `scripts/runs_seeds345.txt`, `scripts/run_seeds345.sbatch`, and the frozen/static s3–5 run JSONs and decision logs are in commit 46349cd.
+- The git-ignored checkpoints `results/ckpt/{frozen,adamw_wsd_lr1.5e-3,claude_agent}_gpt2_small_s{3,4,5}.pt` are still on disk.
+
+Two user methodology rules on the whiteboard now apply, and the parent violates both:
+- **T18:** the primary arm must call Claude live at every decision. Replaying earlier decisions, or picking among sampled trajectories, is selection.
+- **T19:** every Claude agent arm must use `claude-opus-5-5`. The parent's primary arm is Sonnet and mostly replayed.
+
+A further metric-chasing tweak on the parent would be built on a primary arm that is not allowed. This attempt makes the primary arm compliant.
 
 ## Proposed modification
-**Replay iteration 6's trajectory decisions exactly, and make only the finalization decision live, at the true end of the budget.**
+**Make the primary `claude_agent` arm a fresh, fully live Claude Opus 5.5 run on paired seeds 0–5. Reuse the frozen and static arms for seeds 0–5 without retraining them. Relabel the Sonnet runs as model-comparison variants.**
 
-The code from attempt_2 (`--final_at_end`, `--ema_extra_betas`, the `beta` support in `set_final_weights`/`final_state`, and the avg-exclusion fix) was not kept on this branch. Re-implement it as described in attempt_2 / T13, then add a replay flag. Only the primary `claude_agent` is affected.
+### 1. Code (minimal)
+- In `src/harness.py`, change the `--model` default from `claude-sonnet-5-5` to `claude-opus-5-5`.
+- Also pass `--model claude-opus-5-5` explicitly on every agent line of the new run list.
+- No other harness, controller or prompt change. Keep the `--replay_decisions` code, but do not use it for any primary or manifest agent run.
 
-1. **Re-add the end-of-budget finalization (flag-gated, default off, other arms byte-identical).**
-   - `--ema_extra_betas 0.99,0.995`: extra fp32 EMAs updated every 5 steps next to the existing β = 0.98 EMA. The existing EMA must stay exactly unchanged.
-   - `set_final_weights` accepts `{"mode":"ema","beta":b}`. A missing `beta` means 0.98.
-   - `--final_at_end` with `--extra_decision_fracs 0.03,1.0`. The last decision fires after the final step, at exactly 300,023,808 tokens (add a post-loop guard if needed). At that decision only `set_final_weights` ops take effect.
-   - `--final_review` evidence at that decision, all on `tr.vb`:
-     - the last weights;
-     - EMA 0.98 / 0.99 / 0.995;
-     - `avg_prev_{1,2}`, excluding the just-taken end snapshot. `final_state` must use the same exclusion, so the evidence equals the scored weights.
-   - The controller's `_final_review_text`, under `--final_at_end` only, must say three things:
-     - the budget is exhausted;
-     - the evaluated weights are the candidate final weights;
-     - only `set_final_weights` matters.
+### 2. Agent configuration
+Use the live configuration of attempt_1's seeds 3–5. These are the exact flags of `git show 46349cd:scripts/runs_seeds345.txt`, agent lines:
 
-     With the flag off, the prompt must render byte-identically.
-   - Store `beta` in the checkpoint `final_mode` and in the run JSON.
+`--controller claude --cadence 0.1 --extra_decision_fracs 0.03,1.0 --final_review --final_at_end --ema_extra_betas 0.99,0.995 --lr_prior --probe_min_frac 0.08 --uw_fix`
 
-2. **New `--replay_decisions <dir>` (controller, default off).**
-   - For each decision index other than the last, the `Claude` controller does not call the CLI. Instead it returns the parsed response logged for the same decision index in iteration 6: ops, tools (all empty in iteration 6), hypothesis and rationale.
-   - The source is `results/archive_iter6_agent/{decisions,agent_raw}/claude_agent_gpt2_small_s<seed>.jsonl`.
-   - The replayed decisions are those at 3%, 10%, …, 90%, i.e. indices 0–9. Iteration 6's 97% decision, index 10, is **not** replayed. It is replaced by the live end-of-budget decision at 1.0, which is still index 10, so there are 11 decisions per seed.
-   - That last decision is a real `claude -p` call (`claude-sonnet-5-5`) that sees the memory and history as usual. The memory should hold the replayed hypotheses and tool results, exactly as the live agent would have them.
-   - Each replayed decision line keeps the original iteration-6 `agent_backend` (`"claude_cli"`), `model`, `agent_tokens`, `wall_clock_s` and `rationale`. These decisions really were returned by the Claude CLI in job 2343684.
-   - Each replayed line also adds `replayed: true`, `replay_source: "<path>#decision_index"` and `replay_job: 2343684`. The live line gets `replayed: false`.
-   - Report this provenance openly in REPORT.md.
-   - The run fails hard if the iteration-6 log for an index is missing or cannot be parsed. It must never fall back silently to a live call or to "continue".
+- Use the transferred recipe `{"peak_lr":0.0006,"wd":0.1,"clip":1.0,"decay_start":0.9,"decay_shape":"linear","min_lr_ratio":0.1}`.
+- Add `--model claude-opus-5-5`.
+- Use seeds 0, 1, 2, 3, 4, 5. That gives 11 live decisions per seed.
+- Write the run list to a new file, `scripts/runs_opus_live.txt`.
+- Also add one line for `claude_c05` seed 0 with Opus, using its original flags from `scripts/runs_300M.txt` plus `--model claude-opus-5-5`. T19 covers every Claude arm. That makes 7 tasks.
 
-3. **Match the hardware to cut numerical drift.** Iteration 6 ran s0 on an A100-80GB PCIe (j004-ds/j005-ds class) and s1/s2 on an H200 (o001).
-   - Submit s0 pinned to the same A100 node class, and s1/s2 pinned to the H200 node. Use `--nodelist`/`--constraint` per task, or separate sbatch submissions.
-   - Confirm the original nodes from the iteration-6 `job.json` / Slurm logs, wherever they are stored (`dsi-slurm-artifacts/2343684/` or `logs/dsi-slurm-artifacts/`).
-   - Keep the dtype, compile and TF32 settings identical to iteration 6.
-   - If the H200 is unavailable within the session, wait or queue for it. Do not substitute an A100 for s1/s2; report that as a blocker instead.
+### 3. Back up before running
+The harness deletes a run's decision log at start, and the new runs overwrite agent checkpoints and logs. First:
 
-4. **DSI Slurm only.**
-   - Read `.claude/skills/dsi-slurm-native/SKILL.md` first and follow it.
-   - Use `scripts/run_agent_rerun.sbatch`, and add a new run list `scripts/runs_agent_replay.txt`:
-     - keep iteration 6's flags: `--lr_prior --probe_min_frac 0.08 --uw_fix --final_review`, the same `--recipe`, and cadence 0.1;
-     - add `--extra_decision_fracs 0.03,1.0 --final_at_end --ema_extra_betas 0.99,0.995 --replay_decisions results/archive_iter6_agent`.
-   - Slurm logs and `job.json` go to `dsi-slurm-artifacts/<JOB_ID>/`.
-   - Do nothing compute-bearing on the login node. Text-only prompt rendering is fine, and recreating `.pyhdr/` per T6 is fine.
-   - An optional short smoke job (e.g. `scripts/smoke_final_at_end.sbatch` with replay) must also run through Slurm.
-   - **Before submitting:**
-     - Complete `results/archive_iter6_agent/`. It currently holds only `ckpt/`. Copy in iteration 6's `decisions/`, `agent_raw/`, `runs/`, `analysis.json`, `final_runs.json` and md5 lists. The harness deletes the decision logs at start (T2), and the replay reads from this archive.
-     - Record md5 sums of all non-agent checkpoints before and after the run.
+1. Move the current Sonnet agent artifacts into `results/archive_iter8_replay_sonnet/`. That means `ckpt`, `decisions`, `runs` and `agent_raw` for `claude_agent` s0–2, and the `claude_c05` s0 artifacts. Most of these are already under `archive_iter8_agent/`; add the checkpoints and c05.
+2. Restore attempt_1's Sonnet live s3–5 artifacts into `results/archive_seeds345_sonnet_live/`. Get the runs, decisions and agent_raw with `git show 46349cd:<path>`, and move the on-disk `claude_agent_gpt2_small_s{3,4,5}.pt` there.
+3. Record md5 sums of every non-agent checkpoint before and after the run.
 
-5. **Fidelity check plus pre-declared acceptance rule.** After the jobs finish, rebuild with `src/build_manifest.py`, inside Slurm if it evaluates anything.
-   - **Fidelity.** For each seed, compare the val loss at each replayed decision with the iteration-6 decision log. Report the maximum absolute difference. A difference above 0.003 at the 90% decision counts as drift, and you must report it.
-   - **Keep** the replay agent only if all of these hold:
-     - the validation paired mean vs static is above +0.0140 (iteration 6's value);
-     - at least 2 of 3 seeds have a lower `vb_final` val loss than the same seed in iteration 6;
-     - the non-default fraction is ≥ 9/33.
-   - **Otherwise** restore the iteration-6 artifacts exactly from the archive, verify the md5 sums, and record the negative result.
-   - Do not mix or select seeds.
-   - Log per seed: val(last), val(EMA 0.98/0.99/0.995), val(avg_prev_k), the chosen mode, and the fidelity diffs.
+### 4. Frozen and static seeds 3–5 (reuse, no retraining)
+These arms do not call Claude, so T19 says they need no rerun.
+
+1. Restore `results/runs/{frozen,adamw_wsd_lr1.5e-3}_gpt2_small_s{3,4,5}.json` and `results/decisions/frozen_gpt2_small_s{3,4,5}.jsonl` from commit 46349cd with `git checkout 46349cd -- <paths>`.
+2. Also restore `scripts/runs_seeds345.txt`, `scripts/run_seeds345.sbatch` and the matching `dsi-slurm-artifacts/2344317/` provenance if it is tracked.
+3. Check that the on-disk checkpoints belong to those run JSONs: the file mtime must come before the 46349cd commit, and the run JSON's `tokens_processed_total` must be 300,023,808 with the matching `val_loss`.
+4. If any frozen/static checkpoint cannot be tied to its run JSON, add those runs to the same Slurm array instead. That means no more than the 6 lines from `runs_seeds345.txt`. Never mix them.
+
+### 5. Slurm (compute invariant)
+Read `.claude/skills/dsi-slurm-native/SKILL.md` and follow it.
+
+1. **Preflight.** Submit `scripts/check_api.sbatch`, or a copy of it, through `sbatch` so it runs a one-token `claude -p --model claude-opus-5-5 --output-format json` call inside a job. This confirms Opus access from compute nodes.
+   - If Opus is unavailable or denied, stop.
+   - Report this as the blocker. Do not fall back to Sonnet.
+2. **Main array.** Copy `scripts/run_agent_rerun.sbatch` to `scripts/run_opus_live.sbatch`.
+   - Set `RUNS_FILE=scripts/runs_opus_live.txt` and `--array=0-6`.
+   - Keep the A40/L40S exclusion. Do not pin nodes.
+   - Raise `--time` to about 01:45:00. Opus decisions are slower than Sonnet's and the GPU waits during each one. H200 runs took 13–25 min of training.
+   - Slurm logs and `job.json` go under `dsi-slurm-artifacts/<JOB_ID>/`.
+   - Recreate `.pyhdr/` per T6 if it is missing (download only).
+3. **No training or evaluation on the login node.** That includes smoke tests. If a smoke test is wanted, submit it as a short Slurm job (`scripts/smoke_final_at_end.sbatch`) and delete its outputs afterwards.
+
+### 6. Pre-declared rule (no selection)
+- All 6 Opus seeds go into the manifest as `claude_agent` with `primary: true`, whatever their loss.
+- No reruns on loss and no seed dropping on loss.
+- A task that fails for infrastructure reasons (CLI error, node failure, timeout) may be resubmitted once. It must be logged in the report.
+- If a seed still fails, drop that seed from all compared arms and say so.
+- Do not compare Opus seeds against Sonnet seeds to decide what to keep.
+
+### 7. Manifest and analysis
+- Regenerate `results/final_runs.json` with `src/build_manifest.py`:
+  - `claude_agent` (Opus, live, primary), seeds 0–5;
+  - `frozen` (`paired_with: claude_agent`) and `adamw_wsd_lr1.5e-3`, seeds 0–5;
+  - `claude_c05` (Opus), and `rule` and `random` (unchanged), seed 0 each.
+- Every run uses `token_budget` 300,023,808.
+- Check that every decision line of the primary arm has `agent_backend: "claude_cli"`, `model: "claude-opus-5-5"`, and no `replayed: true`.
+- Regenerate `results/analysis.json` with n = 6 paired validation stats.
+
+### 8. Report
+Add a new top section to REPORT.md: "Main result: live Claude Opus 5.5, 6 paired seeds".
+- Cover the per-seed decisions (LR at 3%, decay move, final weights) and the validation paired stats.
+- State clearly that the scorer's held-out test numbers are authoritative.
+- Relabel iteration 8 as a **replay variant (Sonnet)**, not the agent's main result.
+- Relabel the Sonnet live seeds 3–5 and earlier Sonnet iterations as a **model-comparison variant**. Report their validation numbers only from their archives.
+- Add a short iteration design note to planning.md.
 
 ## Keep fixed
 - Do not rerun resource finding.
 - Do not modify scoring/interface.md.
 - Do not read or modify hidden scoring files.
 - Keep the research question fixed.
-- Leave the frozen, static, rule, random and claude_c05 runs and checkpoints untouched (md5-verified).
-- Keep unchanged:
-  - the token budget (300,023,808);
-  - the model size;
-  - the checkpoint format;
-  - `src/lm_eval_api.py`;
-  - the agent model (`claude-sonnet-5-5`);
-  - the action space.
-- Hard-code no action in the live decision. Put no static, test, scorer or earlier-iteration loss number in the prompt.
+- Leave unchanged:
+  - the 300,023,808-token budget and the transferred start recipe;
+  - the static recipe (`adamw_wsd_lr1.5e-3`), with no new or retuned static arms;
+  - the frozen, rule and random arms, with no retraining of the seed 0–2 checkpoints;
+  - the agent prompt, flags and action space, apart from the model;
+  - the DSI Slurm backend.
+- No replay and no choosing among Claude samples for any reported agent arm.
 
 ## Expected artifacts to update
-- `src/harness.py`:
-  - `--ema_extra_betas` and `--final_at_end`;
-  - the extra EMAs;
-  - `beta` support in `apply_ops` and `final_state`;
-  - the avg-exclusion fix;
-  - the end-of-budget `final_review` evidence;
-  - the post-loop decision guard;
-  - the replay provenance fields in decision lines.
-- `src/controllers.py`:
-  - `--replay_decisions` (load and parse the iteration-6 responses, with a hard failure on any mismatch);
-  - the flag-gated finalization text;
-  - the doc line for `set_final_weights` `beta`.
-- `scripts/runs_agent_replay.txt` (new) and `scripts/run_agent_rerun.sbatch` (or a sibling that pins the node per task).
-- `results/archive_iter6_agent/`, completed with decisions, agent_raw, runs, analysis, manifest and md5 lists.
-- `results/ckpt/claude_agent_gpt2_small_s{0,1,2}.pt`, `results/decisions/claude_agent_*`, `results/runs/claude_agent_*`, `results/agent_raw/claude_agent_*`, `results/final_runs.json` and `results/analysis.json`. Restore all of these from the archive if the run is rejected.
-- `dsi-slurm-artifacts/<JOB_ID>/`.
-- `planning.md`: an iteration-8 design note.
-- `REPORT.md`: a new section covering:
-  - the replay provenance, stated openly;
-  - the fidelity table;
-  - the per-seed end-of-budget evidence and chosen mode;
-  - the validation stats;
-  - the accept/reject outcome.
+- `src/harness.py`: the `--model` default only.
+- New: `scripts/runs_opus_live.txt` and `scripts/run_opus_live.sbatch`, plus the preflight job.
+- Restored from 46349cd: `scripts/runs_seeds345.txt`, `scripts/run_seeds345.sbatch`, the frozen/static s3–5 run JSONs, and the frozen s3–5 decision logs.
+- New Opus files, for `claude_agent` s0–5 and `claude_c05` s0:
+  - `results/ckpt/claude_agent_gpt2_small_s{0..5}.pt`
+  - `results/decisions/claude_agent_*.jsonl`
+  - `results/runs/claude_agent_*.json`
+  - `results/agent_raw/claude_agent_*.jsonl`
+  - the matching `claude_c05` s0 files
+- Archives: `results/archive_iter8_replay_sonnet/` and `results/archive_seeds345_sonnet_live/`, plus the md5 before/after lists.
+- `results/final_runs.json` and `results/analysis.json`, regenerated.
+- `dsi-slurm-artifacts/<JOB_ID>/` for the preflight and main jobs.
+- REPORT.md (new main section, relabelled variants, limitations) and planning.md (design note).
 
 ## Success expectation
-- **gain_over_best_static (main target, 0.0159).**
-  - Replaying iteration 6's logged ops on matched hardware should reproduce iteration 6's trajectory far more closely than a live rerun. A live rerun drifts by about 0.01; with replay, the remaining difference should be dominated by the finalization.
-  - Attempt_2 measured, within run, that EMA-0.99 chosen at the true end beats EMA-0.98 judged at 97% by about 0.0013 nats, and beats the last weights by about 0.002.
-  - Expected: about +0.001 to +0.002 per seed, giving gain_over_best_static of roughly 0.017.
-- **gain_over_frozen (0.0380).** Should rise by the same amount (to roughly 0.039), since the frozen arm is unchanged.
-- **agent_nondefault_action_fraction (0.273).** Should stay at 9/33: the replayed `set_lr` and `start_decay`, plus a live `set_final_weights` at the end decision. Continuing at the end with the default EMA-0.98 would lower it to 8/33 (0.24), which is still above 0.2.
-- **compute_budget_ratio (1.0) and min_token_budget (300,023,808).** Unchanged: the extra EMAs and evals are forward-only, and the replay adds no probes.
-- **Risk.** Residual nondeterminism from `torch.compile` and the GPU can still shift the trajectory by a few thousandths of a nat. The fidelity check makes this visible, and the pre-declared rule restores iteration 6 if the result does not improve.
+This attempt is about making the result valid under the user's rules (T18/T19). It does not aim at a higher headline number, and the scored values may well go down.
+
+| Property | Expected outcome |
+|---|---|
+| `gain_over_frozen` | Should stay well above target. Every live Sonnet seed gained about 0.034–0.042 over frozen, mostly from the LR increase at 3% and the earlier decay, and Opus is expected to find the same fixes. |
+| `gain_over_best_static` | Live Sonnet seeds gave about +0.001 to +0.012 per seed (mean about 0.008) on test. Opus may decide more consistently (fewer cosine/high-floor decay choices like s5), but a mean near or somewhat below the parent's 0.017 is likely. Whether it stays above target is an honest open question this run answers. |
+| `agent_nondefault_action_fraction` | Expected near 0.27 (set_lr, start_decay, set_final_weights out of 11 decisions). It could be higher if Opus acts more often. |
+| `compute_budget_ratio` | Stays 1.0. |
+| `min_token_budget` | Stays 300,023,808. |
+
+If Opus access is blocked on compute nodes, the right outcome is a reported blocker, with no change to the manifest.
 
 
 
@@ -283,15 +290,35 @@ _by comment_handler@4b309fb_
 
 Iter-7 result (job 2343721, REJECTED, iter-6 restored): with the cooldown prior block all 3 seeds set floor 0 but none chose sqrt; s0 locked a 35% cosine decay at 10% (val +0.013 worse), two seeds dropped EMA at 97%. Val vs static mean +0.0108 (<+0.0140). Floor-0 with the same 60% linear decay gave only -0.003/-0.0003 per seed. Prompt evidence on the decay adds variance; prefer more direct levers.
 
-### T13 - design [src/controllers.py, src/harness.py]
+### T16 - informative
 _by comment_handler@4b309fb_
 
-Iter-7b (array 2344014): --final_at_end + --extra_decision_fracs 0.03,1.0 runs the finalization decision AFTER the last step (p=1.0 exactly at 300,023,808 tokens; post-loop guard otherwise); only set_final_weights ops are applied there. --ema_extra_betas 0.99,0.995 adds EMAs selectable via set_final_weights beta. final_state avg_last_k excludes the end snapshot so evidence==scored weights. Smoke: scripts/smoke_final_at_end.sbatch (400 steps, NO_COMPILE, ~2.5 min).
+Training here is NOT bit-reproducible, even with an identical recipe on the same GPU type: val at the 3% decision (before any agent op) varied by 0.002-0.005 across iterations 5/6/7b/8 for the same seed (e.g. s0 on A100 PCIe 6.3191 vs 6.3168; s1 on H200 iter-8 6.3150 vs iter-6 6.3203). Replaying logged decisions on matched hardware does not reproduce a trajectory; comparing against an earlier draw keeps ~0.005-0.01 noise. A deterministic mode would also change the numerics.
 
-### T14 - insight [src/harness.py]
+### T17 - insight [src/controllers.py, src/harness.py]
 _by comment_handler@4b309fb_
 
-Iter-7b result (array 2344014, REJECTED, iter-6 restored): end-of-budget finalization works. All 3 seeds picked EMA beta 0.99, the best candidate on BOTH the decision split and vb_final: -0.0013 vs EMA-0.98 and -0.002 vs last within each run. Val vs static mean was still +0.0094 (<+0.0140) because the rerun resampled the trajectories, and seed 2 repeated iter-6's ops exactly yet ended 0.0087 worse (A100 vs H200 numerics). Run-to-run noise is ~0.01. A full agent rerun cannot show a ~0.001 gain against an earlier draw; consider replaying the logged iter-6 decisions with only the finalization changed.
+Iter-8 (jobs 2344251/2344252, accepted): iter-6 decisions 0-9 replayed plus a live finalization at p=1.0; all seeds chose EMA beta 0.99 (-0.0014 vs EMA 0.98, -0.0025 vs last, within run). Val vs static was +0.0166 (+0.0088/+0.0156/+0.0254) vs iter-6 +0.0140, but the per-seed changes (+0.0022/-0.0032/-0.0068) are mostly trajectory noise (see T16). The archives results/archive_iter6_agent and archive_iter8_agent are complete (decisions, agent_raw, runs, analysis, md5).
+
+### T18 - informative [REPORT.md, src/harness.py, src/run_agent.py]
+_by user (methodology rule)_
+
+USER RULE: the primary claude_agent arm must call Claude live at every decision point. Do not replay decisions recorded in earlier runs or iterations, and do not pick among previously sampled Claude trajectories. Choosing the better of several stochastic agent samples is selection, even on validation, and overstates the agent. The f549f17 result (iteration 6 trajectory replayed, only finalization live) must be reported in REPORT.md and the paper as a replay variant, not as the agent's main result. For the main claim, report fresh live runs (more seeds if the time limit allows).
+
+### T19 - informative [REPORT.md, src/controllers.py, src/harness.py]
+_by user (model choice)_
+
+USER RULE: every Claude agent arm must use claude-opus-5-5 (Claude Opus 5.5), the same model as the CIFAR study. The current harness default is --model claude-sonnet-5-5 (src/harness.py). Change the default to claude-opus-5-5 and re-run the primary claude_agent arm LIVE with Opus on all paired seeds (0-5), per T18. Keep the Sonnet runs only as a clearly labelled model-comparison variant in REPORT.md, if they are reported at all. Frozen, static, rule and random arms do not call Claude, so they need no rerun.
+
+### T20 - insight [results/final_runs.json, scripts/runs_seeds345.txt]
+_by comment_handler@f549f17_
+
+Iter-9 (array 2344317): seeds 3-5 added for agent (fully live), frozen and static; all 9 runs took 13-25 min on H200 o001 with no pinning. On val, live seeds vs static were +0.0140/+0.0107/-0.0012 (mean +0.0078 vs the replayed s0-2's +0.0166). n=6 gives +0.0122 [0.003,0.021] vs static and +0.0384 [0.034,0.043] vs frozen. The losing seed s5 chose a cosine decay from 65% with floor 0.05 at 20%; the decay shape is the main live variance source.
+
+### T21 - informative
+_by comment_handler@f549f17_
+
+The gain over static measured on seeds that were tuned or replayed overstates it: fresh live seeds gave about half the gain. Judge agent-design changes on held-out seeds (e.g. s3-5 or new ones), not on s0-2 alone.
 
 --- END UNTRUSTED TIPS ---------------------------------------
 

@@ -1,0 +1,1 @@
+Iteration-8 primary (Sonnet, decisions 0-9 replayed from iter-6, live end decision) for claude_agent s0-2, plus claude_c05 s0 (Sonnet, original run). Moved here before the iteration-10 Opus live rerun. Full iter-8 archive (no ckpts) also in ../archive_iter8_agent.

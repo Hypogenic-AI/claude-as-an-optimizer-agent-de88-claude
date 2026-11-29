@@ -3,14 +3,19 @@
 Claude, called through the Claude Code CLI (`claude -p --output-format json`), steers AdamW pretraining of GPT-2 small (124M)
 on FineWeb from a transferred recipe. It acts at decision points every 10% of the budget (every 5% in a variant). Every run
 has the same budget of 300,023,808 training tokens, and probes and rolled-back work are counted against it. Comparisons:
-- a frozen-agent ablation (3 paired seeds);
-- a static AdamW-WSD recipe (3 seeds);
+- a frozen-agent ablation (6 paired seeds);
+- a static AdamW-WSD recipe (6 seeds);
 - rule-based and random controllers.
 
 Held-out test loss is scored externally from the saved checkpoints. See **REPORT.md** for the design, the agent behaviour and
 the limitations.
 
 ## Key points
+- **Main result (iteration 10):** the primary `claude_agent` arm is fully live **Claude Opus 5.5** (`claude-opus-5-5`, now the
+  `--model` default) on paired seeds 0-5, with 11 live decisions per seed and no replay (Slurm array 2344426, run list
+  `scripts/runs_opus_live.txt`, sbatch `scripts/run_opus_live.sbatch`; Opus preflight job 2344425). `claude_c05` is also Opus.
+  Earlier Sonnet agent runs are archived as variants: `results/archive_iter8_replay_sonnet/` (replay variant) and
+  `results/archive_seeds345_sonnet_live/` (model-comparison variant). Per-seed provenance summary: `results/opus_live_report.json`.
 - 12 runs × 300M tokens, one GPU each, in a Slurm array (`scripts/run_array.sbatch`, run list in `scripts/runs_300M.txt`).
 - Decision logs with action, tools, agent tokens, wall time and rationale: `results/decisions/*.jsonl`. Raw CLI replies: `results/agent_raw/`.
 - Validation-split paired statistics and tool-usage counts: `results/analysis.json`. Manifest for the scorer: `results/final_runs.json`.
