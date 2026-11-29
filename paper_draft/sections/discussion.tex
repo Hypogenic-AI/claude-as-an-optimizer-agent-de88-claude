@@ -1,0 +1,36 @@
+\section{Discussion}
+\label{sec:discussion}
+
+\para{What does the agent add?}
+In our setting the agent's value is concentrated in two early decisions: raising the peak LR right after warmup and starting the cooldown much earlier than the transferred recipe planned.
+Both are sensible repairs of a recipe tuned for a 33$\times$ longer run at a 16$\times$ larger batch, and the agent made them consistently, with stated reasons, on every seed.
+This is a clear improvement over the predecessor study in which a Claude controller answered ``continue'' at every one of 70 decisions.
+But both repairs are also things a one-dimensional static sweep finds directly.
+A static WSD recipe with a 40\% linear cooldown and peak LR $2\times10^{-3}$ needs no agent and ends 0.018 nats lower.
+
+\para{Why didn't in-run evidence help?}
+The decision that mattered most, the peak LR, had to be made at 3\% of the budget, when the only affordable in-run evidence (a few hundred steps of training) is biased toward low LRs.
+The agent therefore relied on its prior, which mixed general practice with a misleading short-horizon sweep.
+Better in-run evidence would need a cheap proxy that predicts end-of-run loss, such as short probes that include a cooldown, or prior evidence measured at the target horizon.
+Such evidence must come from tuning seeds disjoint from the scored ones; otherwise it leaks the answer.
+
+\para{Implications for evaluating LLM controllers.}
+Our most general lesson is methodological.
+Against one plausible static recipe, the agent looked better with a CI that excluded zero.
+A three-point LR sweep at the full budget reversed the sign.
+Development against an untuned baseline, replay of logged decisions, and selection across iterations all inflated the apparent gain: from $+0.0166$ (replayed, 3 seeds) to $+0.0074$ (live, 6 seeds) to $-0.018$ against the best static arm.
+Claims that an in-run LLM controller beats static recipes should be tested against baselines tuned at the full budget, with every decision made live and every seed reported.
+
+\para{Limitations.}
+\begin{itemize}[leftmargin=*,itemsep=0pt,topsep=0pt]
+    \item {\bf Validation only.} All numbers here are on the agent-visible validation split. The held-out test comparison is computed by an external scorer and is authoritative. The agent also used validation for its EMA choice, a small advantage (about 0.002 nats) that the static arms did not get.
+    \item {\bf Partly tuned static baseline.} We swept only the peak LR, over three values, and the best value is at the edge of the sweep. The decay fraction (fixed at 60\%) and floor (fixed at 0) were not swept, and Muon or Lion recipes were not run. A fully tuned static arm is likely stronger than ours, which would widen the gap.
+    \item {\bf Unexplained non-monotone LR response.} Peak LR $1.5\times10^{-3}$ is worse than both neighbours on every seed. We found no cause and cannot rule out an interaction we did not measure.
+    \item {\bf Few seeds and one scale.} We use 6 seeds for the main arms and 1 seed for the rule, random and 5\%-cadence controllers, one model (124M parameters), one architecture and one budget (300M tokens). The planned Llama-style transfer study and the no-tools and stateless agent variants were not run at this budget.
+    \item {\bf Non-determinism and mixed hardware.} Training is not bit-reproducible (0.002--0.005 nats between reruns), runs used A100 and H200 GPUs, and some control seeds were trained in earlier arrays. These effects apply to all paired differences but are small relative to the main gaps.
+    \item {\bf One sample per seed.} Each seed has one live sample of the agent; LLM sampling adds variance that we cannot separate from training noise.
+\end{itemize}
+
+\para{Broader impact.}
+Automating in-run decisions could reduce the number of full runs needed to adapt a recipe, and thus the compute spent on tuning.
+Our results caution against overstating such savings: in our setting, a small static sweep was both cheaper to reason about and better.

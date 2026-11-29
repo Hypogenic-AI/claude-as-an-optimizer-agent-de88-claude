@@ -1,0 +1,26 @@
+\section{Related Work}
+\label{sec:related}
+
+\para{LLMs for hyperparameter optimization and ML research.}
+LLMs have been used as black-box optimizers~\citep{yang2024opro}, as hyperparameter-search agents~\citep{liu2024agenthpo,zhang2023llmhpo}, and as components of Bayesian optimization~\citep{liu2024llambo}.
+Agentic benchmarks test end-to-end ML engineering and research~\citep{huang2023mlagentbench,chan2024mlebench,jiang2025aide,wijk2024rebench,lu2024aiscientist,novikov2025alphaevolve}.
+On the NanoGPT speedrun, even strong agents with hints recover only a small part of known speedups~\citep{zhao2025speedrunning}.
+On autoresearch, classical HPO (TPE, SMAC, CMA-ES) beats pure LLM search within a fixed space, and a hybrid in which the LLM sees CMA-ES state does best~\citep{ferreira2026autoresearch}; forced exploration also helps~\citep{bilevel2026autoresearch}.
+All of these methods act \emph{between} full trials.
+Unlike them, we let the LLM act \emph{inside} one run, where each decision changes the trajectory that the next decision observes.
+
+\para{In-run control.}
+Population Based Training~\citep{jaderberg2017pbt} copies and perturbs checkpoints within one budget, hypergradient descent~\citep{baydin2018hypergradient} adapts the LR online, and AdaLRS~\citep{dong2025adalrs} searches the LR by loss-descent velocity during pretraining.
+Interactive Training~\citep{zhang2025interactive} is the closest work: a control server lets a human or an LLM (GPT-4o-mini) change the LR during GPT-2 finetuning, and the LLM stabilizes a deliberately too-high LR.
+Building on this idea, we test an LLM controller in from-scratch pretraining, charge all probe compute to it, and compare it against a static recipe tuned at the full budget.
+
+\para{Strong static recipes.}
+WSD schedules~\citep{hu2024minicpm,hagele2024scaling,wen2024riverValley} decouple the stable phase from a short cooldown, and linear decay to zero often beats cosine~\citep{bergsma2025straight}.
+Checkpoint and weight averaging approximate annealing~\citep{sanyal2023lawa,li2025merging}, and schedule-free methods remove the schedule altogether~\citep{defazio2024schedulefree}.
+Muon~\citep{jordan2024muon,liu2025muonscalable} and other optimizers improve on AdamW~\citep{loshchilov2019adamw}, but careful benchmarks show that gains shrink once baselines are tuned and that rankings can flip during the cooldown~\citep{semenov2025benchmarking,wen2025fantastic}.
+Static transfer rules (muP, LR--horizon scaling, weight-decay scaling, critical batch size) aim to set hyperparameters without search~\citep{yang2022mup,bjorck2024horizon,wang2024wdscaling,zhang2024criticalbatch}.
+Our results echo the benchmark lesson in a new setting: the comparison that matters is against a tuned static recipe.
+
+\para{Evaluation hygiene for agents.}
+Research agents can overfit to replayed data~\citep{forking2026} or hack their reward~\citep{rewardhacking2026}.
+We therefore keep a held-out test split that no run reads, count every training token, and pre-declare that all seeds enter the results regardless of their loss.

@@ -1,0 +1,41 @@
+\documentclass{article}
+\usepackage[final]{neurips_2025}  % NEURIPS style
+\makeatletter\providecommand{\@trackname}{Preprint.}\makeatother
+\usepackage[hidelinks]{hyperref}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{algorithm}
+\usepackage[noend]{algpseudocode}
+\usepackage{enumitem}
+\usepackage{multirow}
+\usepackage{subcaption}
+
+% Import command files
+\input{commands/math}
+\input{commands/general}
+\input{commands/macros}
+
+\bibliographystyle{plainnat}
+
+\title{An LLM Agent Steering Pretraining Online Repairs a Transferred Recipe\\ but Does Not Beat a Tuned Static Schedule}
+
+\author{Chenhao Tan and NeuriCo}
+
+\begin{document}
+\maketitle
+
+\input{sections/abstract}
+\input{sections/introduction}
+\input{sections/related_work}
+\input{sections/methodology}
+\input{sections/results}
+\input{sections/discussion}
+\input{sections/conclusion}
+
+\bibliography{references}
+
+\appendix
+\input{appendix/details}
+
+\end{document}

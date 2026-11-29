@@ -1,0 +1,13 @@
+\begin{abstract}
+Practitioners routinely intervene in long pretraining runs: they raise or cut the learning rate, choose when to start the cooldown, and average checkpoints.
+We ask whether a frontier LLM can make these decisions online, and whether doing so beats simply tuning a static recipe at the same budget.
+We build a compute-accounted harness in which \opus, called through the Claude Code CLI, steers AdamW pretraining of \gpttwo (124M parameters) on \fineweb for exactly 300M tokens per run.
+At 11 decision points the agent sees validation and training diagnostics plus its own memory, may run budgeted look-ahead probes, and issues typed actions.
+It starts from a recipe transferred from a 33$\times$ longer, 16$\times$ larger-batch run.
+Across 6 paired seeds, the agent consistently raises the peak learning rate to 1.0--1.5$\times10^{-3}$, moves the cooldown start from 90\% to 60--65\% of the budget, and finishes with EMA weights.
+This lowers validation loss by 0.034 nats over the same harness frozen on the transferred recipe (95\% CI [0.024, 0.043], 6/6 seeds).
+However, once the static baseline is a full-budget peak-LR sweep, the best static recipe (peak LR $2\times10^{-3}$) is 0.018 nats \emph{lower} than the agent (CI [$-0.039$, $0.003$], agent worse on 5/6 seeds).
+The agent's earlier apparent gain over a single static recipe was a gain over the worst of three swept learning rates.
+We also document what did not work: the agent never found a useful budgeted probe, and its peak-LR choice followed a misleading short-horizon prior.
+Our results suggest that in-run LLM steering is a reliable repair tool for mis-transferred recipes, but claims that it beats tuned recipes require tuned baselines.
+\end{abstract}

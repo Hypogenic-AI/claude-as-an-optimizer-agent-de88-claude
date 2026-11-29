@@ -1,0 +1,119 @@
+\section{Method}
+\label{sec:method}
+
+Our main question is whether online decisions by an LLM lower the final loss of a fixed-budget pretraining run.
+We hold the model, data, token budget and data order fixed, and vary only \emph{who} decides the optimizer settings during training.
+
+\subsection{Problem setup}
+A run trains a model for a budget of $B = 300{,}023{,}808$ tokens (9,156 steps of $32 \times 1024$ tokens).
+A controller is queried at decision points $p_1 < \dots < p_K$, expressed as fractions of $B$.
+At each point it receives a state report $s_k$ and returns a list of actions $a_k$, which the harness applies before training continues.
+Every training token counts toward $B$, including tokens spent on look-ahead probes and on work discarded by a rollback.
+The run ends when $B$ is exhausted; the controller then selects which weights are scored.
+We measure the final cross-entropy on held-out text.
+
+\subsection{Harness}
+\para{Model and training.}
+We train \gpttwo: 12 layers, 12 heads, width 768, learned positional embeddings, LayerNorm, GELU, tied embeddings, and a vocabulary padded to 50,304 (about 124M parameters).
+We use bf16 autocast, fused AdamW ($\beta_1 = 0.9$), gradient clipping, and \texttt{torch.compile}.
+The schedule is a 200-step linear warmup, a constant phase, and a decay whose start is a fraction of total tokens processed.
+
+\para{Data and splits.}
+We use \fineweb-10B~\citep{penedo2024fineweb} with the GPT-2 tokenizer.
+Training draws random 1024-token windows from about 1B tokens of training shards, so a run sees mostly fresh text.
+A counter-based RNG keyed on (seed, step) fixes the data order per seed, so all arms with the same seed see the same data.
+Controllers see only an agent-visible validation split (393K tokens per decision; 1.05M tokens for the final value).
+A disjoint held-out test split is never read by any run and is reserved for an external scorer.
+
+\para{Decision loop.}
+At each decision point the harness (1) evaluates on validation, (2) snapshots weights (the last three snapshots keep optimizer state for rollback), (3) builds a state report, (4) calls the controller, and (5) applies the returned actions.
+\Algref{alg:loop} summarizes the loop.
+
+\begin{algorithm}[t]
+\caption{Compute-accounted in-run control.}
+\label{alg:loop}
+\begin{algorithmic}[1]
+\State $\theta \gets \theta_0$, recipe $r \gets r_{\text{transfer}}$, memory $M \gets \emptyset$, tokens $T \gets 0$
+\For{each decision point $p_k$}
+    \State train $\theta$ with recipe $r$ until $T = p_k B$ \Comment{$T$ counts every token}
+    \State $v_k \gets$ validation loss of $\theta$; save snapshot
+    \State $s_k \gets$ report$(v_{1:k}$, train curve, grad norms, update/weight ratios, $r$, $M)$
+    \State $(a_k, h_k) \gets$ \Call{Controller}{$s_k$} \Comment{actions and stated hypothesis}
+    \If{$a_k$ contains a probe} run up to 2 configs $\times$ $\le$300 steps; $T \gets T + $ probe tokens \EndIf
+    \State apply $a_k$ to $(\theta, r)$; $M \gets M \cup \{(a_k, h_k, \text{tool results})\}$
+\EndFor
+\State return final weights chosen by the controller (last, EMA, or snapshot average)
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{The Claude agent}
+\label{sec:agent}
+The agent is \opus called through the Claude Code CLI (\texttt{claude -p}, JSON output).
+Each call is stateless; continuity comes from the memory block that the harness includes in every prompt.
+
+\para{Information.}
+The state report contains the validation history, a smoothed training curve, gradient-norm mean and maximum, the clip rate, a spike count, update-to-weight ratios for five tensors since the previous decision, the list of snapshots, the current recipe, and the agent's own memory of earlier hypotheses, actions and tool results.
+The prompt states that the start recipe was transferred from a much longer, larger-batch run, and that ``continue'' is also a decision.
+
+\para{Prior-evidence block.}
+At the first decision, the prompt includes a block labelled ``not from this run''.
+It gives the transfer context (the start LR of $6\times10^{-4}$ was tuned at 0.5M tokens/step over about 10B tokens), notes that common small-batch practice for 124M AdamW models uses peak LRs of roughly $10^{-3}$ to $3\times10^{-3}$, and reproduces verbatim an archived 6.5M-token LR sweep in which the \emph{lower} LRs won.
+The block contains no number from the 300M-token static arms or the test split.
+
+\para{Tools.}
+\texttt{branch\_probe} trains up to two candidate configurations for 20--300 steps each from the current state on the same upcoming data and reports their losses; its tokens are charged to the budget.
+It is unavailable before 8\% of the budget, because short constant-LR probes right after warmup favour low LRs.
+\texttt{ema\_eval} and \texttt{avg\_eval} evaluate EMA weights and snapshot averages; they are forward-only and free.
+
+\para{Actions.}
+\texttt{set\_lr}, \texttt{start\_decay} (start, shape, floor), \texttt{set\_wd}, \texttt{set\_clip}, \texttt{set\_batch}, \texttt{set\_beta2}, \texttt{rollback}, and \texttt{set\_final\_weights} (last weights, EMA with $\beta \in \{0.98, 0.99, 0.995\}$, or an average of the last $k$ snapshots).
+Any list of actions forms a compound action.
+
+\para{Cadence.}
+The primary agent decides at 3\% of the budget (right after warmup), every 10\% from 10\% to 90\%, and once more at the end of the budget, where only the choice of final weights takes effect.
+At that final decision the harness precomputes the free EMA and averaging evaluations and shows them side by side.
+This gives 11 live decisions per run.
+
+\subsection{Arms}
+\Tabref{tab:arms} lists all arms.
+The \frozen arm uses the same harness and start recipe as the agent but answers ``continue'' at every decision; it isolates the value of in-run decisions.
+The \static arms use AdamW-WSD with a linear decay to zero over the last 40\% of the budget, tuned only in peak LR: we sweep $\{1.0, 1.5, 2.0\}\times10^{-3}$ at the full budget on 6 seeds each.
+The \rulectl controller cuts the LR on plateaus, rolls back on spikes, starts the decay at 60\%, and picks EMA weights if they score better.
+The \randctl controller takes a random action with probability 0.5 at each decision.
+\cfive is a variant of the agent that decides every 5\% without the prior block or the 3\% decision.
+
+\begin{table}[t]
+\centering
+\caption{Arms. All arms train for exactly 300,023,808 tokens. The transferred recipe is peak LR $6\times10^{-4}$, weight decay 0.1, clip 1.0, and a decay over the last 10\% to $0.1\times$ the peak.}
+\label{tab:arms}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcl@{}}
+\toprule
+Arm & Controller & Seeds & Start recipe \\
+\midrule
+\agent & \opus, 11 live decisions & 0--5 & transferred \\
+\frozen & always ``continue'' & 0--5 & transferred \\
+\static ($\eta \in \{1.0, 1.5, 2.0\}\times10^{-3}$) & none & 0--5 each & peak $\eta$, linear decay over last 40\% to 0 \\
+\rulectl & plateau/spike rules & 0 & transferred \\
+\randctl & random actions ($p = 0.5$) & 0 & transferred \\
+\cfive & \opus, every 5\% (19 decisions) & 0 & transferred \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Evaluation and statistics}
+The authoritative metric is held-out test loss, which an external scorer computes from the saved checkpoints.
+The numbers in this paper are losses on the agent-visible validation split (1.05M tokens), which the harness logged; we did not have access to the scorer's test numbers when writing.
+The unit of pairing is the seed (same initialization and data order).
+For each comparison we report the paired per-seed differences (baseline minus agent, so positive means the agent is lower), their mean, a 95\% $t$-interval, and a one-sample $t$-test.
+Training is not bit-reproducible on our GPUs: reruns with the same seed and recipe differ by 0.002--0.005 nats on validation.
+
+\para{Protocol rules.}
+We pre-declared that every run enters the results regardless of its loss: no seed is dropped and no run is repeated because of its loss.
+Every agent decision is a live call to \opus; no decisions are replayed and no sampled trajectories are selected.
+Checkpoint hashes, decision logs and run records are cross-checked so that each scored checkpoint comes from the same live run as its decision log.
+
+\para{Compute.}
+Each run uses one A100-80GB or H200 GPU and takes 14--46 minutes.
+The agent spends 87--106 seconds of wall time per run across 11 decisions (the GPU idles meanwhile, which does not affect the token budget), and all \opus calls in the main array cost \$8.79.

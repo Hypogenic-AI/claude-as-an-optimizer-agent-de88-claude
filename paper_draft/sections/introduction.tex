@@ -1,0 +1,44 @@
+\section{Introduction}
+\label{sec:intro}
+
+Pretraining runs are expensive, and the people who run them do not simply launch a schedule and walk away.
+They watch the loss curve, start the learning-rate (LR) cooldown when the budget calls for it, cut the LR after spikes, roll back, and average checkpoints at the end.
+Frontier LLMs now write training code and read loss curves fluently.
+This raises a natural question: {\bf can an LLM agent take over these in-run decisions, and does it do better than a well-tuned static recipe at the same compute?}
+
+The question matters most when a recipe is \emph{transferred}.
+Recipes are usually tuned for one batch size and token horizon and then reused at another, where the tuned peak LR and cooldown length are often wrong~\citep{bjorck2024horizon,hagele2024scaling,bergsma2025straight}.
+Re-tuning costs many full runs.
+An agent that can notice and fix a bad recipe \emph{during} a single run would save that cost.
+
+Existing evidence does not answer the question.
+Most work on LLMs for hyperparameter optimization operates \emph{between} runs: the LLM proposes a configuration, a full trial runs, and the score comes back~\citep{yang2024opro,liu2024agenthpo,liu2024llambo,zhang2023llmhpo}.
+In that setting, classical search remains hard to beat~\citep{ferreira2026autoresearch}.
+The one study of an LLM steering a \emph{live} run, Interactive Training~\citep{zhang2025interactive}, shows that an agent can rescue a deliberately broken LR in finetuning, but it does not compare against a tuned baseline.
+Optimizer benchmarks warn that gains over weak baselines often vanish once baselines are tuned~\citep{semenov2025benchmarking,wen2025fantastic}.
+To our knowledge, no study compares an in-run LLM controller both to a frozen-agent ablation and to a full-budget tuned static recipe at equal, fully accounted compute.
+
+We build such a comparison.
+\opus steers AdamW pretraining of \gpttwo~\citep{radford2019gpt2} on \fineweb~\citep{penedo2024fineweb} for exactly 300,023,808 tokens per run (\secref{sec:method}).
+The agent starts from the nanoGPT recipe~\citep{karpathy2022nanogpt}, which was tuned for a 10B-token run at a 16$\times$ larger batch.
+At 11 decision points it sees validation history, training diagnostics and its own memory, can run look-ahead probes whose tokens are charged to its budget, and issues typed actions (set the LR, start the decay, roll back, choose the final weights).
+We compare it with (i) the same harness frozen on the transferred recipe, (ii) a static AdamW warmup--stable--decay (WSD) recipe swept over three peak LRs at the full budget, and (iii) rule-based and random controllers.
+All controllers run on paired seeds with identical initialization and data order.
+
+Our findings are mixed, and we report them as observed.
+The agent behaves consistently across 6 live seeds: it raises the peak LR at 3\% of the budget, moves the cooldown much earlier, and picks EMA weights at the end (\figref{fig:curves}).
+This beats the frozen harness by 0.034 nats on validation on every seed.
+Against a single plausible static recipe (peak LR $1.5\times10^{-3}$), the agent also looks better, by 0.007 nats (5/6 seeds).
+But this static recipe turns out to be the \emph{worst} point of a three-point full-budget LR sweep.
+The best static LR ($2\times10^{-3}$) is 0.018 nats below the agent, which is worse on 5 of 6 seeds (\tabref{tab:main}).
+The agent's LR choice followed a short-horizon prior that pointed the wrong way, and it never found an affordable in-run probe that ranks peak LRs correctly.
+
+Our contributions are:
+\begin{itemize}[leftmargin=*,itemsep=0pt,topsep=0pt]
+    \item We build a compute-accounted harness for in-run LLM control of LM pretraining, in which every probe and rolled-back token counts toward a fixed 300M-token budget and the held-out test split is never read by any run.
+    \item We conduct a paired-seed comparison of a live \opus controller against frozen, rule, random and full-budget-swept static controllers, and show that the agent reliably repairs a transferred recipe ($+0.034$ nats, 6/6 seeds) but does not beat the best static LR ($-0.018$ nats).
+    \item We show how an untuned static baseline inflates the apparent value of an LLM controller: the agent's gain over ``the'' static arm flips sign once three LRs are swept.
+    \item We document the agent's behaviour across design iterations, including which information and cadence changes altered its actions and why budgeted probes went unused.
+\end{itemize}
+
+\secref{sec:related} reviews related work, \secref{sec:method} describes the harness and arms, \secref{sec:results} reports results, and \secref{sec:discussion} discusses limitations.

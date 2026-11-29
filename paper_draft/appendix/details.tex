@@ -1,0 +1,35 @@
+\section{Additional Details}
+\label{app:details}
+
+\para{Prompt contents.}
+Every prompt contains the state report (\secref{sec:agent}), the list of evidence tools with their token costs, the action schema, and the agent's memory.
+It states that the start recipe was transferred from a 10B-token, 0.5M-tokens/step run, that ``continue'' is a decision, and that separate changes may be issued at separate decisions for attribution while compound actions remain allowed.
+At decisions below 8\% of the budget, the probe is removed from the tool list with a one-sentence explanation.
+At the end-of-budget decision, a ``finalization'' block shows the precomputed validation losses of the last weights, EMA weights ($\beta \in \{0.98, 0.99, 0.995\}$), and averages with the previous one and two snapshots.
+The agent returns JSON with its actions, a hypothesis and a rationale; every raw response, with token usage and cost, is logged.
+
+\para{End-of-budget candidates.}
+\Tabref{tab:final} lists the final-weight candidates for agent seed 0 on the final validation split. EMA with $\beta = 0.99$ is best, and averages with older snapshots are clearly worse because the LR is still decaying at those snapshots.
+
+\begin{table}[ht]
+\centering
+\caption{Final-weight candidates for \agent seed 0 (validation loss on the final split).}
+\label{tab:final}
+\small
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+Last & EMA 0.98 & EMA 0.99 & EMA 0.995 & Avg.\ prev.\ 1 & Avg.\ prev.\ 2 \\
+\midrule
+3.8723 & 3.8719 & {\bf 3.8705} & 3.8756 & 3.8851 & 3.8927 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\para{Integrity checks.}
+Every run processed exactly 300,023,808 tokens.
+Every agent decision line records the CLI backend and model (\texttt{claude-opus-5-5}), and none is replayed.
+Checkpoint MD5 hashes were recorded before and after each batch of runs to confirm that runs not meant to change did not change, and a script verifies that no scored agent checkpoint matches any archived checkpoint from earlier \sonnet runs.
+One batch of runs failed before training because of a cluster environment error and was resubmitted once, as allowed by the pre-declared protocol.
+
+\para{Agent cost.}
+Per run, the primary agent used about 318K--328K prompt-plus-completion tokens and 87--106\,s of wall time across 11 decisions; \cfive used 568K tokens and 166\,s across 19 decisions.

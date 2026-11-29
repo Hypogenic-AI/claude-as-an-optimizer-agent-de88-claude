@@ -1,0 +1,8 @@
+\section{Conclusion}
+\label{sec:conclusion}
+
+We asked whether \opus, steering \gpttwo pretraining online at a fixed and fully accounted 300M-token budget, can beat both a frozen transferred recipe and a static recipe tuned at the full budget.
+The agent acts consistently and sensibly: it raises the peak LR right after warmup, moves the cooldown earlier, and finishes with EMA weights.
+This lowers validation loss by 0.034 nats over the frozen harness on all 6 seeds.
+It does not beat a tuned static recipe: the best of three swept peak LRs is 0.018 nats lower and wins on 5 of 6 seeds, and the agent's earlier apparent advantage came from comparing against the worst swept LR.
+In future work we plan to (1) extend the static sweep above $2\times10^{-3}$ and over the decay fraction and floor, and add Muon; (2) give the agent prior evidence measured at the target horizon on disjoint tuning seeds, and probes that include a cooldown; (3) investigate the non-monotone LR response; and (4) test whether the agent's repairs transfer to a Llama-style architecture and larger scales.

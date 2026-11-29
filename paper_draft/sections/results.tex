@@ -1,0 +1,199 @@
+\section{Results}
+\label{sec:results}
+
+We first report the main comparison on 6 paired seeds (\secref{sec:main}), then describe what the agent did (\secref{sec:behaviour}), compare it with single-seed controllers (\secref{sec:controllers}), and trace how agent-design changes altered its behaviour (\secref{sec:iterations}).
+All losses are on the agent-visible validation split; held-out test numbers come from the external scorer.
+
+\subsection{Main comparison: the agent repairs the transferred recipe but loses to the best static LR}
+\label{sec:main}
+
+\begin{table}[t]
+\centering
+\caption{Validation loss (nats, lower is better) per seed at 300M tokens. The agent beats the frozen harness on every seed and the $1.5\times10^{-3}$ static recipe on 5/6 seeds, but the best static recipe ($2.0\times10^{-3}$) is lowest on 5/6 seeds. Best value per seed in bold.}
+\label{tab:main}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+& & \multicolumn{3}{c}{\static (peak LR)} & \\
+\cmidrule(lr){3-5}
+Seed & \frozen & $1.0\times10^{-3}$ & $1.5\times10^{-3}$ & $2.0\times10^{-3}$ & \agent \\
+\midrule
+0 & 3.9084 & 3.8685 & 3.8793 & {\bf 3.8509} & 3.8705 \\
+1 & 3.9029 & {\bf 3.8687} & 3.8832 & 3.8846 & 3.8704 \\
+2 & 3.9090 & 3.8670 & 3.8894 & {\bf 3.8448} & 3.8910 \\
+3 & 3.9113 & 3.8739 & 3.8871 & {\bf 3.8535} & 3.8786 \\
+4 & 3.9163 & 3.8737 & 3.8870 & {\bf 3.8717} & 3.8816 \\
+5 & 3.9119 & 3.8701 & 3.8766 & {\bf 3.8426} & 3.8659 \\
+\midrule
+Mean (sd) & 3.9100 (0.0045) & 3.8703 (0.0029) & 3.8838 (0.0050) & {\bf 3.8580} (0.0166) & 3.8763 (0.0093) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Paired differences on validation (baseline $-$ agent; positive means the agent is lower), $n = 6$ seeds. ``Wins'' counts seeds on which the agent is lower. The gain over the frozen harness is large and consistent; against the full-budget static sweep the sign depends on which LR is compared.}
+\label{tab:paired}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Comparison & Mean gain & 95\% CI & $p$ & Agent wins \\
+\midrule
+vs \frozen & $+0.0336$ \increase & $[+0.024, +0.043]$ & $3\times10^{-4}$ & 6/6 \\
+vs \static $1.5\times10^{-3}$ (single recipe, untuned) & $+0.0074$ \increase & $[+0.002, +0.013]$ & 0.016 & 5/6 \\
+vs \static $1.0\times10^{-3}$ & $-0.0060$ \decrease & $[-0.016, +0.004]$ & 0.19 & 1/6 \\
+vs \static $2.0\times10^{-3}$ (best on validation) & $-0.0183$ \decrease & $[-0.039, +0.003]$ & 0.074 & 1/6 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\Tabref{tab:main} gives the per-seed losses and \tabref{tab:paired} the paired statistics; \figref{fig:paired} shows the per-seed differences.
+
+\para{The agent reliably fixes the transferred recipe.}
+Starting from the same recipe as the frozen harness, the agent ends 0.034 nats lower on average (95\% CI [0.024, 0.043], $p = 3\times10^{-4}$) and lower on all 6 seeds.
+For scale, this gap is roughly 7--15 times the 0.002--0.005 run-to-run noise we measured at matched settings.
+
+\para{An untuned static baseline makes the agent look better than a tuned one.}
+Before we swept the static LR, the only static arm was peak LR $1.5\times10^{-3}$, chosen from common practice.
+Against it, the agent is 0.0074 nats lower (CI [0.002, 0.013], 5/6 seeds), which would have supported the claim that the agent beats a static recipe.
+The full-budget sweep reverses this.
+Peak LR $2.0\times10^{-3}$ is the best static arm on validation, and it is 0.018 nats \emph{below} the agent on average; the agent is worse on 5 of 6 seeds (CI [$-0.039$, $+0.003$], $p = 0.074$).
+Even peak LR $1.0\times10^{-3}$ edges out the agent on 5 of 6 seeds.
+In other words, the ``best static'' recipe we first used was the worst of the three swept LRs.
+
+\para{EMA selection does not explain the gap.}
+The agent chose EMA weights ($\beta = 0.99$) at the end on every seed, using the free evaluations, while the static arms use their last weights.
+EMA lowered the agent's final validation loss by 0.0015--0.0027 relative to its own last weights.
+Without it, the gap to the best static arm would be about 0.020 instead of 0.018.
+
+\para{The static LR response is non-monotone and not bracketed.}
+Peak LR $1.5\times10^{-3}$ is the worst static arm on every seed: it is 0.013 above $1.0\times10^{-3}$ (6/6 seeds) and 0.026 above $2.0\times10^{-3}$ (5/6 seeds).
+These gaps are well above run-to-run noise and do not follow GPU type, and the three arms share the same training code.
+We found no cause in the code or the training curves, and we report the ordering as observed.
+The best LR is also the largest one we swept, so the static optimum may lie at or above $2\times10^{-3}$, and a fully tuned static arm could be stronger still.
+The $2\times10^{-3}$ arm also has the largest seed spread (sd 0.017; seed 1 is 3.885).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.62\linewidth]{figures/paired_diffs.pdf}
+\caption{Per-seed paired differences on validation (grey dots; baseline $-$ agent, so right of zero means the agent is lower), with the mean and 95\% $t$-interval (red). The agent is reliably better than the frozen harness and the $1.5\times10^{-3}$ static recipe, but worse than the $1.0\times10^{-3}$ and $2.0\times10^{-3}$ static recipes on 5 of 6 seeds.}
+\label{fig:paired}
+\end{figure}
+
+\subsection{What the agent did}
+\label{sec:behaviour}
+
+\begin{table}[t]
+\centering
+\caption{Non-default decisions of the live \opus agent per seed. All other decisions were ``continue''. No seed ran a budgeted probe, rolled back, or changed weight decay, clipping, batch size or $\beta_2$. ``Compound'' means two actions issued in one decision.}
+\label{tab:behaviour}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}clllc@{}}
+\toprule
+Seed & At 3\% & Later decay moves & End of budget & Val \\
+\midrule
+0 & \texttt{set\_lr} $1.2\times10^{-3}$ & 10\%: decay from 60\%, linear, floor 0 & EMA $\beta=0.99$ & 3.8705 \\
+1 & \texttt{set\_lr} $1.2\times10^{-3}$ + decay from 75\% (compound) & 30\%: moved to 65\%, linear, floor 0 & EMA $\beta=0.99$ & 3.8704 \\
+2 & \texttt{set\_lr} $1.5\times10^{-3}$ & 10\%: decay from 70\%; 50\%: moved to 60\%, floor 0 & EMA $\beta=0.99$ & 3.8910 \\
+3 & \texttt{set\_lr} $1.0\times10^{-3}$ & 10\%: decay from 60\%, linear, floor 0 & EMA $\beta=0.99$ & 3.8786 \\
+4 & \texttt{set\_lr} $1.0\times10^{-3}$ & 10\%: decay from 60\%, linear, floor 0.02 & EMA $\beta=0.99$ & 3.8816 \\
+5 & \texttt{set\_lr} $1.2\times10^{-3}$ + decay from 60\% (compound) & none & EMA $\beta=0.99$ & 3.8659 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.98\linewidth]{figures/curves_seed0.pdf}
+\caption{Seed 0. (a) Applied learning rate. The agent (red) raises the transferred peak LR from $6\times10^{-4}$ to $1.2\times10^{-3}$ at 3\% of the budget and moves the decay start from 90\% to 60\%; the frozen harness (grey) keeps the transferred schedule. (b) Smoothed training loss over the second half of the run. The frozen run falls behind during the long stable phase and only partly catches up in its short cooldown; the agent ends between the static recipes.}
+\label{fig:curves}
+\end{figure}
+
+\Tabref{tab:behaviour} lists every non-default decision and \figref{fig:curves} shows seed 0.
+The agent's behaviour was highly consistent across seeds:
+\begin{itemize}[leftmargin=*,itemsep=0pt,topsep=0pt]
+    \item {\bf Peak LR.} At the 3\% decision, every seed raised the peak LR from $6\times10^{-4}$ to $1.0$--$1.5\times10^{-3}$. No seed revisited the LR afterwards.
+    \item {\bf Cooldown.} Every seed moved the decay start from 90\% to between 60\% and 75\% of the budget, with a linear shape and a floor of 0 (0.02 on one seed). All seeds settled on a start of 60--65\% by the 50\% decision at the latest.
+    \item {\bf Final weights.} At the end of the budget, every seed chose EMA with $\beta = 0.99$, which was the best candidate on the final validation split for all six seeds.
+    \item {\bf Tools.} No seed used the budgeted probe; every seed used the free EMA and averaging evaluations once, at the end.
+\end{itemize}
+Overall, 18 of 66 decisions (27\%) were non-default.
+
+\para{Why the agent loses to the best static recipe.}
+The agent's peak-LR choices ($1.0$--$1.5\times10^{-3}$) fall exactly in the range that is worst or middling in the static sweep.
+Its rationales draw on the prior-evidence block, where the practice range pointed up but the archived 6.5M-token sweep favoured lower LRs; the agent settled on a cautious compromise.
+At 300M tokens that sweep points the wrong way.
+The agent's earlier, longer decay and EMA finish do not make up for a lower peak LR.
+The only seed that chose $1.5\times10^{-3}$, seed 2, is also the agent's worst seed and its only loss to the $1.5\times10^{-3}$ static recipe.
+
+\subsection{Comparison with simpler controllers}
+\label{sec:controllers}
+
+\begin{table}[t]
+\centering
+\caption{Seed-0 comparison with single-seed controllers (validation loss). All start from the transferred recipe except \static. Differences below about 0.005 are within run-to-run noise.}
+\label{tab:controllers}
+\small
+\begin{tabular}{@{}llc@{}}
+\toprule
+Arm & Final recipe (peak LR, decay start, floor, final weights) & Val (s0) \\
+\midrule
+\frozen & $6\times10^{-4}$, 90\%, $0.1\times$, last & 3.9084 \\
+\randctl & $5.5\times10^{-4}$ (wd 0), 70\% cosine, 0, last & 3.8986 \\
+\cfive (5\% cadence) & $6\times10^{-4}$, restarted at 55\%, 0.02, EMA & 3.8878 \\
+\rulectl & $6\times10^{-4}$, 60\%, 0, EMA & 3.8849 \\
+\agent & $1.2\times10^{-3}$, 60\%, 0, EMA $\beta=0.99$ & 3.8705 \\
+\static $2.0\times10^{-3}$ & $2\times10^{-3}$, 60\%, 0, last & {\bf 3.8509} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\Tabref{tab:controllers} compares the agent with the rule, random and 5\%-cadence controllers on seed 0 (one seed each, so these are indicative only).
+Any controller that moves the decay earlier helps: the \rulectl controller, which starts the decay at 60\% by a fixed rule, recovers 0.024 of the agent's 0.038 gain over \frozen on this seed.
+The remaining 0.014 of the agent's advantage over \rulectl coincides with its LR increase, which neither \rulectl nor \cfive made.
+\cfive, which had no prior-evidence block and no 3\% decision, never raised the LR; deciding twice as often did not add useful actions and roughly doubled the agent's tokens (568K vs.\ about 320K) and wall time (166\,s vs.\ about 90\,s).
+
+\subsection{How agent design changed behaviour}
+\label{sec:iterations}
+
+Before the main runs, we developed the agent over several iterations with \sonnet on seeds 0--2, comparing against the $1.5\times10^{-3}$ static arm.
+Each iteration changed one aspect of the agent and kept all other arms fixed.
+\Tabref{tab:iterations} summarizes them.
+Because this development loop selected agent designs against the very baseline that later proved untuned, these numbers should be read as a record of behaviour, not as evidence of improvement.
+
+\begin{table}[t]
+\centering
+\caption{Agent design iterations (validation, gain over \static $1.5\times10^{-3}$, $n = 3$ seeds unless noted). Gains rose as the agent was given an early decision and LR evidence, then shrank when every decision was made live by \opus on 6 seeds. Iteration 8 replayed earlier logged decisions and is not a live result.}
+\label{tab:iterations}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllcc@{}}
+\toprule
+Iter. & Model & Change & Behaviour & Gain vs.\ 1.5e-3 \\
+\midrule
+1 & Sonnet & base design, 10\% cadence & moved decay to 50--55\%; never changed LR; never probed & behind on 2/3 \\
+2 & Sonnet & + 3\% decision, LR prior block & raised LR to 1.0--1.1e-3 on 3/3 seeds & $+0.0033$ \\
+3 & Sonnet & + 97\% finalization decision & seed 1 probed, kept 6e-4, fell behind & $+0.0061$ \\
+5 & Sonnet & probe disabled before 8\% & all seeds 1.1e-3; no probes at all & $+0.0116$ \\
+6 & Sonnet & fixed update/weight-ratio field & all seeds 1.2e-3; judged step size adequate & $+0.0140$ \\
+8 & Sonnet & replay of iter.\ 6 + live end decision & EMA $\beta=0.99$ on 3/3 seeds & $+0.0166$ \\
+\midrule
+10/11 & Opus & all decisions live, 6 seeds & LR 1.0--1.5e-3, decay 60--75\%, EMA 0.99 & $+0.0074$ ($n=6$) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Three lessons stand out.
+First, {\bf when} the agent is asked mattered more than {\bf what} it could do: with its first decision at 10\% and no LR evidence, the agent never touched the transferred LR (iteration 1); adding a decision right after warmup and a prior-evidence block made every seed raise it (iteration 2).
+The action space was the same in both iterations.
+Second, {\bf affordable probes misled the agent}.
+When the agent probed peak LRs right after warmup (2 configurations $\times$ 120--150 steps, about 8--10M tokens), the lower LR won on validation every time, and one seed kept $6\times10^{-4}$ and fell behind (iteration 3).
+A variant that ended each probe with a short anneal reduced but never reversed this bias.
+After we disabled probes before 8\% of the budget, the agent stopped probing altogether, citing their cost (about 2--3\% of the budget) and their weak link to end-of-run loss.
+Third, {\bf a broken signal was noticed but not decisive}.
+The update-to-weight ratio in the state report was always zero in iterations 1--5 because of a bug; one seed flagged it as a ``logging artefact''.
+Once fixed, the agent cited per-step ratios around $10^{-3}$ falling to $4$--$7\times10^{-4}$ and concluded that the step size was adequate, so it still did not revisit the LR.
+Finally, the gain shrank from $+0.0166$ (replayed \sonnet, 3 seeds) to $+0.0074$ (live \opus, 6 seeds), which shows how replay and selection across development iterations can overstate an agent's effect.
