@@ -1,0 +1,245 @@
+{
+ "rows": [
+  {
+   "peak_lr": 0.001,
+   "seed": 100,
+   "final_val_loss": 3.87037,
+   "source": "results/tuning/runs/tune_wsd_lr1.0e-3_gpt2_small_s100.json",
+   "train_loss_at": {
+    "30%": 4.3919,
+    "60%": 4.1965,
+    "90%": 3.887
+   }
+  },
+  {
+   "peak_lr": 0.001,
+   "seed": 101,
+   "final_val_loss": 3.87621,
+   "source": "results/tuning/runs/tune_wsd_lr1.0e-3_gpt2_small_s101.json",
+   "train_loss_at": {
+    "30%": 4.4485,
+    "60%": 4.1825,
+    "90%": 3.9655
+   }
+  },
+  {
+   "peak_lr": 0.001,
+   "seed": 102,
+   "final_val_loss": 3.87349,
+   "source": "results/tuning/runs/tune_wsd_lr1.0e-3_gpt2_small_s102.json",
+   "train_loss_at": {
+    "30%": 4.444,
+    "60%": 4.1838,
+    "90%": 3.9068
+   }
+  },
+  {
+   "peak_lr": 0.001,
+   "seed": 103,
+   "final_val_loss": 3.88095,
+   "source": "results/tuning/runs/tune_wsd_lr1.0e-3_gpt2_small_s103.json",
+   "train_loss_at": {
+    "30%": 4.4717,
+    "60%": 4.2331,
+    "90%": 3.9681
+   }
+  },
+  {
+   "peak_lr": 0.0015,
+   "seed": 100,
+   "final_val_loss": 3.88341,
+   "source": "results/tuning/runs/tune_wsd_lr1.5e-3_gpt2_small_s100.json",
+   "train_loss_at": {
+    "30%": 4.4398,
+    "60%": 4.2479,
+    "90%": 3.9108
+   }
+  },
+  {
+   "peak_lr": 0.0015,
+   "seed": 101,
+   "final_val_loss": 3.88707,
+   "source": "results/tuning/runs/tune_wsd_lr1.5e-3_gpt2_small_s101.json",
+   "train_loss_at": {
+    "30%": 4.4974,
+    "60%": 4.23,
+    "90%": 3.9933
+   }
+  },
+  {
+   "peak_lr": 0.0015,
+   "seed": 102,
+   "final_val_loss": 3.88458,
+   "source": "results/tuning/runs/tune_wsd_lr1.5e-3_gpt2_small_s102.json",
+   "train_loss_at": {
+    "30%": 4.4871,
+    "60%": 4.2295,
+    "90%": 3.9313
+   }
+  },
+  {
+   "peak_lr": 0.0015,
+   "seed": 103,
+   "final_val_loss": 3.88552,
+   "source": "results/tuning/runs/tune_wsd_lr1.5e-3_gpt2_small_s103.json",
+   "train_loss_at": {
+    "30%": 4.508,
+    "60%": 4.2752,
+    "90%": 3.9867
+   }
+  },
+  {
+   "peak_lr": 0.002,
+   "seed": 100,
+   "final_val_loss": 3.87518,
+   "source": "results/tuning/runs/tune_wsd_lr2.0e-3_gpt2_small_s100.json",
+   "train_loss_at": {
+    "30%": 4.4485,
+    "60%": 4.2584,
+    "90%": 3.915
+   }
+  },
+  {
+   "peak_lr": 0.002,
+   "seed": 101,
+   "final_val_loss": 3.8412,
+   "source": "results/tuning/runs/tune_wsd_lr2.0e-3_gpt2_small_s101.json",
+   "train_loss_at": {
+    "30%": 4.4737,
+    "60%": 4.2116,
+    "90%": 3.9558
+   }
+  },
+  {
+   "peak_lr": 0.002,
+   "seed": 102,
+   "final_val_loss": 3.84246,
+   "source": "results/tuning/runs/tune_wsd_lr2.0e-3_gpt2_small_s102.json",
+   "train_loss_at": {
+    "30%": 4.4612,
+    "60%": 4.2111,
+    "90%": 3.902
+   }
+  },
+  {
+   "peak_lr": 0.002,
+   "seed": 103,
+   "final_val_loss": 3.8913,
+   "source": "results/tuning/runs/tune_wsd_lr2.0e-3_gpt2_small_s103.json",
+   "train_loss_at": {
+    "30%": 4.5385,
+    "60%": 4.3001,
+    "90%": 4.003
+   }
+  },
+  {
+   "peak_lr": 0.003,
+   "seed": 100,
+   "final_val_loss": 3.88356,
+   "source": "results/tuning/runs/tune_wsd_lr3.0e-3_gpt2_small_s100.json",
+   "train_loss_at": {
+    "30%": 4.5363,
+    "60%": 4.3167,
+    "90%": 3.9407
+   }
+  },
+  {
+   "peak_lr": 0.003,
+   "seed": 101,
+   "final_val_loss": 6.69458,
+   "source": "results/tuning/runs/tune_wsd_lr3.0e-3_gpt2_small_s101.json",
+   "train_loss_at": {
+    "30%": 7.3125,
+    "60%": 6.9743,
+    "90%": 6.7102
+   }
+  }
+ ],
+ "summary": [
+  {
+   "peak_lr": 0.001,
+   "n": 4,
+   "seeds": [
+    100,
+    101,
+    102,
+    103
+   ],
+   "mean_final_val": 3.8753,
+   "sd_final_val": 0.0045,
+   "min_final_val": 3.8704,
+   "max_final_val": 3.8809,
+   "n_diverged": 0,
+   "mean_train_loss_smoothed50_at": {
+    "30%": 4.439,
+    "60%": 4.199,
+    "90%": 3.9318
+   }
+  },
+  {
+   "peak_lr": 0.0015,
+   "n": 4,
+   "seeds": [
+    100,
+    101,
+    102,
+    103
+   ],
+   "mean_final_val": 3.8851,
+   "sd_final_val": 0.0015,
+   "min_final_val": 3.8834,
+   "max_final_val": 3.8871,
+   "n_diverged": 0,
+   "mean_train_loss_smoothed50_at": {
+    "30%": 4.4831,
+    "60%": 4.2456,
+    "90%": 3.9555
+   }
+  },
+  {
+   "peak_lr": 0.002,
+   "n": 4,
+   "seeds": [
+    100,
+    101,
+    102,
+    103
+   ],
+   "mean_final_val": 3.8625,
+   "sd_final_val": 0.0248,
+   "min_final_val": 3.8412,
+   "max_final_val": 3.8913,
+   "n_diverged": 0,
+   "mean_train_loss_smoothed50_at": {
+    "30%": 4.4805,
+    "60%": 4.2453,
+    "90%": 3.944
+   }
+  },
+  {
+   "peak_lr": 0.003,
+   "n": 2,
+   "seeds": [
+    100,
+    101
+   ],
+   "mean_final_val": 5.2891,
+   "sd_final_val": 1.9877,
+   "min_final_val": 3.8836,
+   "max_final_val": 6.6946,
+   "n_diverged": 1,
+   "mean_train_loss_smoothed50_at": {
+    "30%": 5.9244,
+    "60%": 5.6455,
+    "90%": 5.3255
+   }
+  }
+ ],
+ "seeds": [
+  100,
+  101,
+  102,
+  103
+ ],
+ "note": "tuning seeds 100-103 only; final val_loss on the agent validation split; static WSD recipe (warmup 200, constant, linear decay over the last 40% to 0, wd 0.1, clip 1.0); never scored, not in final_runs.json; diverged = final val > 5.0; train_loss_at = 50-step-smoothed training loss at that budget fraction"
+}

@@ -234,3 +234,24 @@ decision log now records them.
   The LR response is non-monotone (1.5e-3 worst on every seed), and the best LR is the edge of the sweep. The earlier "gain
   over best static" was a gain over the worst swept LR. Reported as observed; no rerun or re-tuning.
 - Remaining limitations: decay fraction/floor not swept; LR not bracketed above 2e-3; Muon/Lion not run.
+
+## Iteration 17 plan + outcome (harvest of in-flight step-0 array 2346163)
+- Plan: no new design. Finish and harvest the live step-0 array 2346163 that attempt 4 launched (`--step0_decision
+  --lr_prior_v3 --lr_ramp_steps 300`, live claude-opus-5-5, s0–5), with run list `scripts/runs_opus_step0.txt` unchanged.
+  Code was ported from 28852b7 with `git show` (byte-identical). All 6 seeds are primary whatever their loss; preempted
+  partials are never used.
+- Deadline branch (pre-declared): if not all 6 seeds finished by 17:30 UTC, cancel, archive completed seeds to
+  `results/archive_iter17_partial/` and restore the full parent state (`scripts/iter17_deadline_restore.sh`). **Not needed:
+  6/6 completed by 15:03 UTC.**
+- Slurm: the protected QOS allows 1 job per user (MaxJobsPU = MaxSubmitPU = 1), so the QOS change was refused for tasks 1–3.
+  The protected slot was chained s0 → s1 → s2 → s3 (`scripts/iter17_babysit.sh`, `scripts/iter17_wait.sh`), with o001
+  allowed for the protected task (monsoon preempts `general` only). No infrastructure resubmit was used.
+- Logs: s5 restored from 28852b7; s4 rebuilt by `src/repair_iter17_logs.py` (28852b7 decisions 0–6 plus live 7–10, asserted
+  contiguous and live).
+- Outcome (val only; the test comes from the scorer):
+  - 6/6 seeds: step-0 2e-3, then 10% `start_decay` 0.6/linear/0, then EMA 0.99. The realised schedule is identical to static
+    2e-3 at every step (job 2347820).
+  - Agent 3.8595 vs static 2e-3 3.8580: −0.0014 [−0.022, +0.019], 3/6 better. vs frozen +0.0505. 18/66 non-default.
+    opus_live_report 20/20 checks pass.
+  - The remaining gap is run-to-run bimodality of 2e-3 (about 0.03–0.05; s5 −0.033, s4 +0.028 with identical schedules).
+    The EMA gain is about +0.003.

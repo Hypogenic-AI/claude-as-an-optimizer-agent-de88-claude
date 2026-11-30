@@ -11,89 +11,156 @@ You are working on an existing research project. The user has provided feedback 
 Experiment-stage modification only.
 
 ## Previous attempts from this node
-None. `attempt_history` is empty for parent node 9dda009 (iteration 11, a provenance repair). The current scored state:
-- All 7 scored Claude checkpoints are live `claude-opus-5-5`.
-- n = 6 paired seeds for agent, frozen and static.
-- Every public property is satisfied:
-  - `gain_over_best_static` = 0.0086 (CI [0.0022, 0.0149], 5/6 seeds; s2 −0.0007);
-  - `gain_over_frozen` = 0.0338;
-  - `agent_nondefault_action_fraction` = 0.273;
-  - `compute_budget_ratio` = 1.0;
-  - `min_token_budget` = 300,023,808.
+**Parent b60a221 (iteration 12).** Live Opus `claude_agent` s0–5 runs with the old `--lr_prior` and picks peak LR 1.0–1.5e-3 at 3%.
+- `gain_over_best_static` = −0.0176. This is the only unsatisfied property; the best static arm is `adamw_wsd_lr2.0e-3`.
+- `gain_over_frozen` = +0.0338.
+- `agent_nondefault_action_fraction` = 0.273 (18/66).
+- Both budget properties are satisfied.
 
-The main open limitation, repeated in REPORT.md §1, §7 and §8 ("Next steps 1"), is that the static baseline is a single
-untuned recipe (`adamw_wsd_lr1.5e-3`, WSD with linear decay over the last 40% to 0). `scoring/interface.md` defines the
-static arm as "a static recipe tuned at the full budget", so the headline "gain over best static" means "gain over one
-plausible recipe" for now. Earlier tips (T12, T16, T21) show that further agent-prompt tweaks mostly add variance and
-draw-to-draw noise of about 0.005–0.01. Tuning the agent more yields little and would further invite selection effects (T18).
+**Attempt 1 (8aed123): `--lr_prior_v3`.** Rejected.
+- What it changed: a tuning-seed prior table plus a "mean over seeds" OBJECTIVE sentence.
+- Agent behaviour: 6/6 seeds chose 2e-3 at 3%.
+- Why it failed: the instant 6e-4 → 2e-3 jump spiked the loss.
+- Scores: `gain_over_frozen` fell to −0.067.
+
+**Attempt 2 (cf3bf83): v3 prior + `--lr_ramp_steps 300`.** Rejected.
+- Agent behaviour: 6/6 seeds chose 2e-3, with no spike.
+- Scores: −0.038 vs best static, and the non-default fraction fell to 14/66 because the agent issued compound actions.
+- Diagnosis (T43): the schedule after step 575 was identical to static. The deficit came from the low-LR start.
+
+**Attempt 3 (d2d8cce): built `--step0_decision`.** At p = 0, only `set_lr` is applied, so the warmup goes straight to the chosen peak.
+- Gates (a) and (b) passed.
+- A badly chosen cross-GPU gate (c) fired the stop rule, so no live run was made and the score was unchanged.
+
+**Attempt 4 (28852b7): ported the step-0 code and launched live array 2346163.** Settings: claude_agent s0–5, Opus, `--step0_decision --lr_prior_v3 --lr_ramp_steps 300`, `general` QOS.
+- The comment handler hit its 8 h limit (`success: false`). The array sat about 7 h in the queue, and tasks 0–3 were **preempted** on o001 (monsoon QOS).
+- At the time of scoring only s5 had finished. Its checkpoint, written at 09:38, was scored together with the parent's s0–4 checkpoints and the parent's logs (only 28 decisions were found). The candidate was rejected for regressing `gain_over_best_static` (−0.0188).
+- **The mechanism works.** In every seed that reached a decision (s0, s1, s2, s3, s4, s5), Opus chose `set_lr 2e-3` at step 0. At 10% it set `start_decay` 0.6 / linear / floor 0, which is exactly the static-2e-3 recipe.
+  - s5 (complete) chose EMA β 0.99 at the end.
+  - s5 val was 3.87599 (last weights 3.87855), against static-2e-3 s5 at 3.84258.
+  - So with an *identical recipe on the same seed*, the trajectory landed in the "bad mode" of 2e-3. The tuning seeds were already bimodal: 3.841–3.891, so pairing at 2e-3 does not remove that variance.
+
+**Live workspace state observed at proposal time (2026-11-30 10:35 UTC). This matters more than anything else here.**
+- **Array 2346163 is still alive.**
+  - Task 5: COMPLETED (protected QOS, j005-ds).
+  - Task 4: RUNNING on j005-ds (general QOS; started 09:27, limit 11:27). It had reached decision 7.
+  - Tasks 0–3: PENDING (general QOS, requeued once, o001 excluded).
+  - All of them write directly into `results/ckpt`, `results/runs`, `results/decisions` and `results/agent_raw`.
+- **NeuriCo's rejection reset at 10:32 restored git-tracked files only.** As a result:
+  - `results/ckpt/claude_agent_gpt2_small_s5.pt` is the **new step-0 s5 checkpoint** (mtime 09:38:09). The s5 run JSON, decision log and agent_raw on disk, however, are the parent's. The parent scored state is therefore currently inconsistent for s5.
+  - The step-0 s5 run JSON, decision log and agent_raw survive only in commit `28852b7`.
+  - `results/decisions/claude_agent_gpt2_small_s4.jsonl` and `results/agent_raw/…s4.jsonl` hold the parent's 11 lines plus a live line (decision 7) appended by running task 4. The live decisions 0–6 of s4 survive only in `git show 28852b7:results/decisions/claude_agent_gpt2_small_s4.jsonl`. The harness appends per decision (`src/harness.py:559`, mode `"a"`).
+  - **`dsi-slurm-artifacts/` no longer exists.** The StdOut of tasks 0–4 points to `dsi-slurm-artifacts/2346163/`, so pending tasks may fail to start their output, and task 4's stdout is already unlinked.
 
 ## Proposed modification
-**Make the static baseline a small full-budget LR sweep, with 2 extra AdamW-WSD static arms × 6 paired seeds, without changing
-the agent, frozen, rule or random arms.**
+**Finish and harvest the in-flight step-0 live experiment (array 2346163) as the iteration-17 result, rather than launching a new design.** Make it preemption-safe, repair the s4 and s5 logs from commit 28852b7, and keep the pre-declared rule: all 6 live seeds are primary whatever their loss, with no selection.
 
-1. **New static arms.** Use the same recipe as the existing static arm (`wd 0.1, clip 1.0, decay_start 0.6, linear,
-   min_lr_ratio 0.0`, warmup 200, same batch and 9156 steps = 300,023,808 tokens). Only `peak_lr` changes:
-   - `adamw_wsd_lr1.0e-3`, with `peak_lr` 0.001;
-   - `adamw_wsd_lr2.0e-3`, with `peak_lr` 0.002.
+No agent, prompt, code or flag change is needed. The step-0 code, v3 prior and ramp are those of 28852b7 (port them with `git show`, as attempt 4 did). This is the experiment the last three attempts were building towards, and it was never completed.
 
-   Together with 1.5e-3, this brackets the existing point on both sides and covers the 1.0–1.2e-3 range the agent chose.
-   The new lines should copy the existing static lines in `scripts/runs_seeds345.txt` / `scripts/runs_300M.txt` exactly,
-   with only `--arm` and `peak_lr` changed. Use seeds 0–5 so that each arm is paired with the agent and frozen arms on
-   every seed.
-2. **Run list and sbatch.** Write a new run list `scripts/runs_static_sweep.txt` with 12 lines. Run it as one Slurm array,
-   reusing the existing sbatch pattern (`scripts/run_opus_live.sbatch` or `run_seeds345.sbatch` with `RUNS_FILE`). Settings:
-   - A40/L40S excluded and **j004-ds excluded** (T26);
-   - time limit about 1h45;
-   - CPATH set to `.pyhdr` (T6: recreate it on the login node if it is missing, download only).
+All monitoring is done with `squeue`, `sacct` and `scontrol` from the login node. Anything that changes results runs only in Slurm. Read `.claude/skills/dsi-slurm-native/SKILL.md` first and follow it. The login node only orchestrates: git show, scontrol and sbatch, md5, manifest and analysis building, and the report.
 
-   First read `.claude/skills/dsi-slurm-native/SKILL.md` and follow it. All training happens inside Slurm jobs, and every
-   job writes its logs and `job.json` under `dsi-slurm-artifacts/<JOB_ID>/`. Nothing is run on the login node except
-   submission, monitoring and manifest/report building. One resubmit is allowed for an infrastructure failure, and it must
-   be logged.
-3. **Manifest.** `src/build_manifest.py` must emit all three static arms (`arm_type: "static"`, `decision_log: null`).
-   The pre-declared rule: every new run enters the manifest regardless of its loss, with no reruns on loss and no dropped
-   seeds. The analysis (`results/analysis.json`) should report paired validation differences of the agent against each
-   static arm, and name the best static arm on validation. The scorer independently picks the best static arm on held-out
-   test, and that choice is authoritative.
-4. **Integrity.** Before and after the array, record md5s of all 21 existing checkpoints (`results/md5/static_sweep_{before,after}.md5`)
-   and assert they are identical. The 7 Claude checkpoints must still match `opus_s012_new.md5` / `opus_live_after.md5` (T25),
-   and `src/opus_live_report.py` must still pass. Do not rerun or touch any Claude arm: no new agent samples, so there is
-   no selection.
-5. **Report.** Update REPORT.md and planning.md with an "Iteration 12: full-budget static LR sweep" section. It should give
-   the per-seed validation table for the 3 static LRs, state which is best on validation, and restate the agent-vs-best-static
-   comparison. Remove the "no full-budget LR sweep" caveat. Replace it with the narrower remaining limitation: decay
-   fraction and floor were not swept, and Muon/Lion were not run.
+### Steps
+**0. Do these immediately, in order, before anything else.**
+1. `mkdir -p dsi-slurm-artifacts/2346163` so the pending tasks can open their StdOut and StdErr.
+2. Run `sacct -j 2346163 --format=JobID,Partition,QOS,State,NodeList,Start,End,Elapsed -P` and record the result in `results/iter17_array_state.txt`.
+3. For every task still PENDING, run `scontrol update jobid=2346163_<i> qos=protected`. Keep TimeLimit at 02:00:00, which is the protected max wall; s5 took 1h29 on A100 and H200 runs take about 20 min. Log each command in `results/archive_iter17_preempted/slurm_settings_log.txt`.
+   - If scontrol refuses to change the QOS of a pending array element, `scancel` only the *pending* elements. Resubmit them once as a new array: `scripts/run_opus_step0.sbatch` with `--qos=protected`, `--array=<pending ids>`, and the same `runs_opus_step0.txt`.
+   - Count this as the single pre-declared infrastructure resubmit and log it.
+   - Do not cancel running task 4.
+4. Do **not** run `git checkout` or `git restore` on any of these paths while tasks are running: `results/decisions`, `results/agent_raw`, `results/runs` or `results/ckpt`. The tasks append to those files.
+
+**1. Port the code and data from 28852b7 with `git show 28852b7:<path>`; do not check the commit out.**
+- Code and scripts:
+  - `src/harness.py`, `src/controllers.py`, `src/build_manifest.py`, `src/opus_live_report.py`;
+  - `src/make_prior_table.py`, `src/schedule_diff.py`, `src/smoke_*_check.py`;
+  - `scripts/run_opus_step0.sbatch`, `runs_opus_step0.txt`, `schedule_gate.sbatch`, `submit.sh`, `write_job_json.sh` (then `chmod +x`, T47);
+  - `artifacts/prompt_diff_iter16/`.
+- Data and md5 lists:
+  - `results/tuning/**`;
+  - `results/md5/{tuning_ckpts,iter16_before,iter17_nonagent_before,iter14_attempt1_new,iter15_new}.md5`;
+  - `results/archive_iter17_pre/**` and `results/archive_iter17_preempted/**`;
+  - `results/array_jobid_iter16`.
+- Do **not** port its `scoring/` files or its `results/decisions`, `runs` or `agent_raw` for s0–4 (see step 2).
+- Note: the running tasks already use the code that is on disk under `.venv`/`src` *as of their start*. Verify that `git show 28852b7:src/harness.py` is byte-identical to what attempt 4 had on disk. It should be, because the commit is that state. If it is not, record the difference.
+
+**2. Repair the logs of the live seeds.** This is login-node text work only.
+- **s5 (COMPLETED):**
+  - Restore `results/runs`, `results/decisions` and `results/agent_raw` for s5 from 28852b7.
+  - Verify that `results/ckpt/claude_agent_gpt2_small_s5.pt` is the step-0 checkpoint: mtime within task 5's sacct Start–End, md5 ≠ every archived agent checkpoint list (parent `opus_live_after.md5`, `archive_iter17_pre/md5_archive.md5`, iter14/iter15 lists), and the run JSON `final_recipe` = 2e-3 / 0.6 / linear / 0.
+  - Recompute its md5 into `results/md5/iter17_new.md5`.
+- **s4 (running):** when task 4 ends, rebuild the decision log and agent_raw. Take the 28852b7 version (decisions 0–6), then append every line of the current file *after* the parent's 11 lines (decision 7 onward).
+  - Assert: `decision_index` runs 0..10 contiguously, `tokens_seen` increases monotonically and ends at 300,023,808, every line has `model: claude-opus-5-5` and `agent_backend: claude_cli`, and there is no `replayed`.
+  - Cross-check decision 7+ against the run JSON that the task writes at the end. Write the rebuild script as `src/repair_iter17_logs.py` so the repair is reproducible.
+- **s0–3 (pending, then running):** the harness writes fresh logs when they start. Before each starts, it is fine that the parent logs get overwritten, because the parent copies are in git and in `archive_iter17_pre/`.
+
+**3. Wait for completion.** Make sparse checks, no more than once every 5 min, inside one bounded shell loop.
+- After each task finishes, write `dsi-slurm-artifacts/2346163/job.json` (and one for any resubmitted array) with per-task state, node, QOS, start and end.
+- **Hard deadline.** Leave at least 45 min of the comment-mode budget for steps 4–5.
+  - If not all 6 seeds have finished by then, **do not mix** parent and step-0 checkpoints.
+  - Instead, cancel any unfinished tasks and restore the full parent scored state: checkpoints from `results/archive_iter17_pre/ckpt/`, verified against the parent md5 lists, including s5; logs from git HEAD.
+  - Write the completed step-0 seeds to `results/archive_iter17_partial/` with md5s, and report it as incomplete.
+  - The current inconsistent s5 must not be left in place in either branch.
+
+**4. Post-run (all 6 complete).**
+- Write `md5sum results/ckpt/*.pt > results/md5/iter16_after.md5`, which activates the iter-16 checks in `opus_live_report.py`.
+- Rebuild `results/final_runs.json` and `results/analysis.json`, then run `src/opus_live_report.py`. Its checks must pass:
+  - every decision is live Opus;
+  - every run has 300,023,808 tokens and 11 decisions;
+  - no new checkpoint md5 equals any archived agent checkpoint;
+  - non-agent checkpoint md5s are unchanged vs `iter17_nonagent_before.md5`.
+- Run `MODE=live sbatch scripts/schedule_gate.sbatch` to diff each seed's realised schedule against static 2e-3. It is a small Slurm job. Skip it if fewer than 30 min remain.
+- The static arms stay at 1.0, 1.5 and 2.0e-3 × 6 (T34). The stray `results/ckpt/adamw_wsd_lr3.0e-3_*` files stay out of the manifest.
+
+**5. Report.** Add an iteration-17 section to REPORT.md and planning.md covering:
+- each seed's step-0 LR and its 10% decay choice;
+- whether the OBJECTIVE is cited;
+- refused ops;
+- the end-of-budget EMA choice, with EMA vs last weights;
+- the schedule diff vs static;
+- the preemption, requeue, QOS-change and log-repair history, including the fact that s5 was scored once in a mixed state by attempt 4;
+- validation-only numbers, with the statement that held-out test numbers come from the scorer.
+
+State plainly that, given an identical recipe, the 2e-3 run-to-run variance (bimodal, about 0.03–0.05) dominates the paired comparison. s5 is the example: identical recipe and seed, yet 0.033 worse than static on val.
+
+Blockers to state explicitly if they occur:
+- the array was cancelled by Slurm or lost before comment mode starts, with fewer than 6 seeds recoverable;
+- the s4 log cannot be rebuilt contiguously;
+- the protected-QOS update is refused and no resubmit fits the time budget.
+
+In the first case, do not run a new array unless at least 3 h of budget remain. If one is run, it is a full fresh s0–5 resubmit with `--qos=protected` and the same run list, and it counts as the infrastructure resubmit.
 
 ## Keep fixed
 - Do not rerun resource finding.
 - Do not modify scoring/interface.md.
 - Do not read or modify hidden scoring files.
 - Keep the research question fixed.
-- Keep the agent, frozen, rule, random and `claude_c05` arms, their checkpoints, decision logs and run JSONs byte-identical
-  (no Claude calls in this iteration).
-- Keep the existing `adamw_wsd_lr1.5e-3` arm, the 300,023,808-token budget, the data order per seed, and the model.
-- Keep the DSI Slurm native backend. No SSH, Modal or other backend. If Slurm access or GPU availability blocks the
-  array, report that as a blocker instead of shrinking budgets.
+- No new agent-design change, prompt change or flag change: the run list `scripts/runs_opus_step0.txt` stays unchanged.
+- Live `claude-opus-5-5` at every decision, with no replay and no choosing among draws (T18/T19). All 6 seeds of this array are primary whatever their loss. Preempted partial runs are never used.
+- Frozen, static (all three LRs), rule, random and `claude_c05` checkpoints, logs and run JSONs stay unchanged and md5-verified. Do not add, drop or retune static arms.
+- The 300,023,808-token budget and the transferred start recipe stay as they are.
+- Tuning-seed and smoke runs never enter `results/ckpt/` or the manifest.
 
 ## Expected artifacts to update
-- `scripts/runs_static_sweep.txt` (new) and, if needed, a thin sbatch wrapper that reuses the existing one.
-- `results/ckpt/adamw_wsd_lr{1.0e-3,2.0e-3}_gpt2_small_s{0..5}.pt`, `results/runs/` JSONs for those 12 runs.
-- `results/final_runs.json` (12 new static entries), `results/analysis.json` (per-static-arm paired stats).
-- `results/md5/static_sweep_{before,after}.md5`.
-- `dsi-slurm-artifacts/<JOB_ID>/` logs and `job.json`.
-- `REPORT.md`, `planning.md` (iteration 12 section and updated limitations).
+- Ported code and scripts from 28852b7:
+  - `src/harness.py`, `src/controllers.py`, `src/build_manifest.py`, `src/opus_live_report.py`;
+  - `src/make_prior_table.py`, `src/schedule_diff.py`;
+  - `scripts/run_opus_step0.sbatch`, `runs_opus_step0.txt`, `schedule_gate.sbatch`, `submit.sh`, `write_job_json.sh`.
+- New: `src/repair_iter17_logs.py` and `results/iter17_array_state.txt`.
+- `results/ckpt/claude_agent_gpt2_small_s{0..5}.pt`, plus the agent's `results/runs/`, `results/decisions/` and `results/agent_raw/` (s4 and s5 repaired).
+- `results/final_runs.json`, `results/analysis.json`, `results/opus_live_report.json`, `results/md5/iter16_after.md5` and `results/md5/iter17_new.md5`.
+- `results/tuning/**`, `results/archive_iter17_*`, and `results/tuning/schedule_gate/` live outputs.
+- `dsi-slurm-artifacts/2346163/` (and any resubmit) with `job.json`.
+- REPORT.md and planning.md.
 
 ## Success expectation
-- **Properties expected unchanged:** `compute_budget_ratio` stays 1.0, `min_token_budget` stays 300,023,808 (every new run
-  processes the full budget), and `agent_nondefault_action_fraction` stays 0.273 and `gain_over_frozen` stays about 0.034,
-  because the agent and frozen arms do not change.
-- **`gain_over_best_static`:** this becomes a more valid measurement, not a guaranteed larger one.
-  - If 1.5e-3 stays the best static arm, the value stays at 0.0086, and the claim now holds against a real 3-point LR sweep.
-  - If 1.0e-3 (close to the agent's 1.0–1.2e-3) is better, the gain will shrink. Its target is 0.003 and it currently sits
-    0.0056 above that, so it may still be met. Since much of the agent's edge comes from its 60–75% decay and EMA
-    finalization, which the static arms do not have, it probably will be.
-  - Either outcome is reported as observed. The point of this iteration is to make the comparison match the interface's
-    "static recipe tuned at the full budget" definition, which is the main weakness the report itself identifies.
+- **`gain_over_best_static`** (bottleneck; parent −0.0176).
+  - **Agent recipe.** Every observed step-0 seed so far picks the static-2e-3 recipe exactly, plus EMA β 0.99 at the end, which is worth −0.0015 to −0.004 on val in every Opus run.
+  - **Expected value.** The agent's expected loss is therefore roughly the *mean* of the 2e-3 distribution minus the EMA gain. The 4 tuning seeds have a mean val of 3.8625, compared with the scored static-2e-3 arm's 3.858, an arm that drew 5/6 good modes.
+  - Expected gain is about −0.01 to +0.005. Seed noise is large (s5 already −0.033 on val), so reaching +0.003 is possible but not likely (roughly 1 in 3). It should still beat the parent's −0.0176 more often than not.
+- **`gain_over_frozen`.** Expected about +0.04 or more: the static-2e-3 recipe beats frozen by about 0.05 on test. That stays well above target even with one or two bad-mode seeds.
+- **`agent_nondefault_action_fraction`.** Each seed so far makes 3 non-default decisions out of 11: step-0 `set_lr`, a separate 10% `start_decay` (bundling is impossible at step 0), and `set_final_weights`. That gives about 18/66 = 0.273, matching the parent.
+- **`compute_budget_ratio`** should stay at 1.0 and **`min_token_budget`** at 300,023,808, because there are no probes.
+- If the deadline branch fires, the scored state is restored exactly to the parent, so all properties equal the parent's. This also fixes the currently inconsistent s5 checkpoint.
 
 
 
@@ -275,6 +342,106 @@ Iter-11 (array 2344465): when an iteration is rejected, restored ckpts can silen
 _by comment_handler@bbdfe1d_
 
 Iter-11 live Opus redraw of s0-2: decisions like iter-10 (LR raise at 3%, linear decay 60-75% to 0, EMA 0.99), but s2 picked peak LR 1.5e-3 (= static) and lost to static by 0.0016. n=6 val: +0.0074 [0.002,0.013] vs static (5/6), +0.0336 vs frozen; 18/66 non-default. Node j004-ds failed 'user env retrieval' instantly, so exclude it.
+
+### T28 - pitfall [src/controllers.py]
+_by comment_handler@9dda009_
+
+The --lr_prior block cites the 6.5M-token sweep (low LR best), which points the wrong way at 300M: full-budget static 2e-3 beats 1.0-1.5e-3 (what the agent picks). Any corrected LR prior must use tuning seeds disjoint from the scored ones, or it is selection (T18).
+
+### T29 - code_pattern [src/controllers.py, src/harness.py, src/make_prior_table.py]
+_by comment_handler@9dda009_
+
+Iter-12: harness --out_dir other than 'results' (e.g. results/tuning) now also redirects ckpt/ and decisions/ under that dir, so tuning-seed runs never touch results/ckpt or the manifest (build_manifest asserts seed<100, no tune_ arms). --lr_prior_v2 <prior_table.json> (built by src/make_prior_table.py from results/tuning/runs) replaces the 6.5M-sweep paragraph; prompt with the flag off was verified byte-identical vs HEAD; text is logged as run JSON field lr_prior_v2.
+
+### T30 - insight [results/tuning/prior_table.json]
+_by comment_handler@9dda009_
+
+Iter-12 wave 1 (array 2344582, 14/14 OK): static WSD peak LR 3e-3 DIVERGES on 3/8 runs (tuning s101 val 6.69, scored s1 6.87, s4 6.06); non-diverged 3e-3 runs are ~3.886-3.896, worse than 2e-3. Tuning-seed val: 1e-3 3.870/3.876, 1.5e-3 3.883/3.887, 2e-3 3.875/3.841, 3e-3 3.884/6.69. So 2e-3 is a bracketed optimum (1.5e-3 again the worst non-diverged point); don't try 4e-3 without warmup/clip changes.
+
+### T31 - insight
+_by comment_handler@9dda009_
+
+Iter-12 wave 2 (array 2344723): live Opus with --lr_prior_v2 (2-seed full-budget tuning table) did NOT pick 2e-3: chose 1.5e-3 (s0,s1,s3), 1.0e-3 (s2,s4), 1.2e-3 (s5), citing 2e-3's seed spread (3.875 vs 3.841) and 3e-3 divergence; all seeds then kept the static decay (60% linear to 0) + EMA 0.99. Val: -0.023 vs best static 2e-3 (1/6), +0.003 vs 1.5e-3, +0.029 vs frozen; 14/66 non-default. More tuning seeds or a mean/spread summary might move it; the in-run levers add <= noise.
+
+### T32 - pitfall [src/make_prior_table.py]
+_by comment_handler@9dda009_
+
+Static/tuning run JSONs have empty 'evals' (no intermediate val); mid-run numbers for a prior must come from 'hist' (training loss, every 5th step). Iter-13 make_prior_table.py uses the 50-step-smoothed train loss at 30/60/90% (same smoothing as the agent's train_curve_smoothed50) and labels it as training loss.
+
+### T33 - insight [results/tuning/prior_table.json]
+_by comment_handler@9dda009_
+
+Iter-13 wave 1 (array 2345034, 6/6 OK): tuning seeds 102/103 gave 1e-3 3.8735/3.8810, 1.5e-3 3.8846/3.8855, 2e-3 3.8425/3.8913. 4-seed means: 1e-3 3.8753 (sd .0045), 1.5e-3 3.8851 (sd .0015), 2e-3 3.8625 (sd .0248, range 3.841-3.891). 2e-3 is best on mean but bimodal/high variance; mid-run smoothed train loss is LOWEST for 1e-3 at 30/60/90% (higher LR only pays off in the decay). 300M runs took 45-74 min on A100 when the cluster was busy (most H100/H200 nodes unk*).
+
+### T34 - informative [REPORT.md, results/final_runs.json, src/harness.py]
+_by user (strong baseline)_
+
+USER DECISION: the AutoResearch best is now b60a221 (iteration 12). Its static baseline is a full-budget LR sweep (AdamW-WSD at 1.0e-3, 1.5e-3 and 2.0e-3, 6 paired seeds). The best static recipe (LR 2.0e-3, val 3.858) beats the live-Opus Claude agent (3.876) by about 0.018 nats/token, so the earlier +0.009 advantage came from an under-tuned LR 1.5e-3 baseline. Keep this strong baseline in every later iteration and in the paper. Do not drop static arms to raise the gain. Remaining iterations should try agent-design changes (information / tools / actions / cadence) that close or reverse this gap, with live Opus calls only (T18, T19).
+
+### T35 - pitfall [results/archive_iter14_opus_prior_v1, results/ckpt]
+_by comment_handler@b60a221_
+
+Iter-14 start (parent b60a221): results/ckpt/claude_agent_s0-5 were the REJECTED iter-13 --lr_prior_v2 weights (md5 = results/archive_iter13_opus_priorv2/ckpt), not b60a221's (= archive_iter12_opus_oldprior/ckpt, which match opus_s012_new.md5 + opus_live_after.md5). Rejection does not restore ckpts; always md5 the agent ckpts against the parent's committed md5 lists before archiving or scoring.
+
+### T36 - code_pattern [results/tuning/runs, src/make_prior_table.py]
+_by comment_handler@b60a221_
+
+All 14 tuning run JSONs (s100-103 x {1,1.5,2}e-3 + s100-101 x 3e-3) are recoverable without GPU work: git show 148632f:results/tuning/runs/<f> (dangling commit; s100-101 also in dd92f2d, byte-identical). Ckpts live in results/tuning/ckpt (md5 in results/md5/tuning_ckpts.md5). Find dangling commits with git fsck --no-reflogs.
+
+### T37 - insight [src/controllers.py, src/harness.py]
+_by comment_handler@b60a221_
+
+Iter-14 (array 2345257): with --lr_prior_v3 (tuning table + OBJECTIVE 'mean across seeds, no variance penalty') live Opus DID pick 2e-3 at 3% (s0-2, citing the objective) but ended val ~3.97-4.03 vs static 2e-3 3.85: set_lr jumps 6e-4->2e-3 instantly at step 275 (no re-warmup, Adam state tuned to low LR); train loss spikes (6.55 vs 6.10 at step 400) and the deficit never closes. Agent-chosen LR != static LR. Next lever: make set_lr ramp (re-warmup over ~200 steps) or let the agent set the LR before/at step 0.
+
+### T38 - insight [src/controllers.py]
+_by comment_handler@b60a221_
+
+Iter-14 final (array 2345257, n=6): telling Opus the objective (mean over seeds, no variance penalty) + 4-seed mean/sd table moved 6/6 seeds to 2e-3 (3/6 cite the objective explicitly). But val mean 3.983 vs static 2e-3 3.858 (-0.125) and frozen 3.910 (-0.073): set_lr 6e-4->2e-3 at step 275 spikes train loss 6.2->8.1 and never recovers. Keep the prior/objective text; fix the action (ramped set_lr / step-0 decision) before reusing it.
+
+### T39 - code_pattern [src/controllers.py, src/harness.py]
+_by comment_handler@b60a221_
+
+Iter-15: --lr_ramp_steps N (harness) makes an LR increase ramp linearly from the currently applied LR to the new schedule over N main steps (rec['lr_ramp'], logged in decision line + run JSON lr_ramps); decreases instant; start_decay now pops the ramp. Smoke hooks --test_set_lr FRAC:LR --test_max_steps K (no controller, out_dir != results). Flags off = prompt byte-identical (artifacts/prompt_diff_iter15).
+
+### T40 - insight [results/tuning/smoke_ramp]
+_by comment_handler@b60a221_
+
+Iter-15 smoke (job 2345356, tuning s100, 1200 steps): set_lr 6e-4->2e-3 at step 275 with a 300-step ramp gives NO spike (max rise 0.001) and train loss vs static 2e-3 of +0.067/+0.101/-0.014 at steps 400/600/1000; the instant jump rises 0.85 and stays +0.44-0.48 behind. The 600-step gap is integrated-LR lag, gone by step 1000.
+
+### T41 - pitfall
+_by comment_handler@b60a221_
+
+Iter-15 cluster: 300M runs at ~0.52 s/step on A100 PCIe h002 (~80 min + decisions); use >= 2h time limit. Most H100/H200 nodes unk*.
+
+### T42 - insight [results/final_runs.json, src/harness.py]
+_by comment_handler@b60a221_
+
+Iter-15 live (array 2345377): with --lr_prior_v3 + --lr_ramp_steps 300, 6/6 Opus seeds chose 2e-3 at 3%, no spike, but val 3.898 vs static 2e-3 3.858 (-0.040, 0/6) and frozen +0.012. Recipe after step 575 == static; train-loss gap ~0 at steps 1000-3000, grows to +0.04 by the end. Next: scripted non-agent control on tuning seeds with the agent's exact LR path (6e-4->ramp->2e-3) to see if the low-LR start causes it.
+
+### T43 - insight [src/harness.py, src/schedule_diff.py]
+_by comment_handler@b60a221_
+
+Iter-16 schedule gate (job 2345714, src/schedule_diff.py): attempt-2 (cf3bf83) agent seeds s0,1,2,3,5 had per-step LR/wd/clip/beta2 IDENTICAL to static 2e-3 from step 575 to 9155 (diff only at steps 0-574, 3.2% less integrated LR; s4 cut to 1.5e-3 at 40%); reconstruction == logged LR exactly. So T42's late +0.04 train-loss gap is trajectory divergence, not a schedule/anchor/floor bug.
+
+### T44 - code_pattern [src/controllers.py, src/harness.py]
+_by comment_handler@b60a221_
+
+Iter-16: --step0_decision adds a decision at p=0 before the first optimizer step (decision_points() in harness; replaces the 3% point via --extra_decision_fracs 1.0). Only set_lr applied there (step0_filter); others logged as op_refused + noted in agent memory; set_lr at step 0 never ramps (warmup goes to new peak). --controller scripted --scripted_ops '{idx:[ops]}' is a gate/smoke hook (out_dir != results). Prompt with flags off byte-identical (artifacts/prompt_diff_iter16).
+
+### T45 - pitfall [scripts/smoke_step0_try2.sbatch, src/smoke_step0_check.py]
+_by comment_handler@b60a221_
+
+Iter-16 gate (c) lesson: never use a cross-GPU 0.02 train-loss tolerance at steps 400-1000 for 2e-3. A plain static-2e-3 control (no controller) on A40 missed the H200 reference tune_wsd_lr2.0e-3_s100 by -0.010/-0.028/-0.028, while the step-0 scripted smoke vs that same-job control was +0.003/+0.005/-0.001 (job 2345782). Compare against a same-job/same-GPU control.
+
+### T46 - design [scripts/run_opus_step0.sbatch, src/opus_live_report.py]
+_by comment_handler@b60a221_
+
+Iter-16 ready but NOT run (stop rule fired at gate c): scripts/run_opus_step0.sbatch + scripts/runs_opus_step0.txt (live Opus s0-5, --extra_decision_fracs 1.0 --step0_decision + v3 prior + ramp 300). After the run: echo ARRAY > results/array_jobid_iter16, md5sum results/ckpt/*.pt > results/md5/iter16_after.md5 (activates iter16 checks in opus_live_report.py), MODE=live sbatch scripts/schedule_gate.sbatch. iter16_before.md5 lists the attempt-2 agent ckpts that were on disk at the start; regenerate it with the parent ckpts that are on disk now.
+
+### T47 - pitfall
+_by comment_handler@b60a221_
+
+Iter-17: rejected attempts' code/data are recoverable with git show <commit>:<path> (d2d8cce had step0 code + tuning runs + prior table). Gate (c) re-declared as same-job same-GPU: |train diff|<=0.01 at 400/600/1000 and |val@1200|<=0.01 vs plain static control; job 2345782 satisfies it. scripts/submit.sh and write_job_json.sh lose +x when restored via git show (chmod +x).
 
 --- END UNTRUSTED TIPS ---------------------------------------
 

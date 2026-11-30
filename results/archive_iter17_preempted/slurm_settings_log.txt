@@ -1,0 +1,29 @@
+2026-11-30T08:10Z tasks 0,1 PREEMPTED on o001 (monsoon QOS); task 5 -> qos=protected; tasks 0,1,4 ExcNodeList += o001 (manual scontrol)
+2026-11-30T08:11:11Z archived preempted partial 2346163_2 -> results/archive_iter17_preempted/s2_preempt_2026-11-30T081037
+2026-11-30T08:11:11Z task 2: excluded o001
+2026-11-30T08:30:23Z archived preempted partial 2346163_3 -> results/archive_iter17_preempted/s3_preempt_2026-11-30T083007
+2026-11-30T08:30:23Z task 3: excluded o001
+2026-11-30T10:36:29Z scontrol update jobid=2346163_0 qos=protected
+rc=0
+2026-11-30T10:36:29Z scontrol update jobid=2346163_1 qos=protected
+2346163_[1]: Job violates accounting/QOS policy (job submit limit, user's size and/or time limits)
+rc=0
+2026-11-30T10:36:29Z scontrol update jobid=2346163_2 qos=protected
+2346163_[2]: Job violates accounting/QOS policy (job submit limit, user's size and/or time limits)
+rc=0
+2026-11-30T10:36:29Z scontrol update jobid=2346163_3 qos=protected
+2346163_[3]: Job violates accounting/QOS policy (job submit limit, user's size and/or time limits)
+rc=0
+# NOTE (comment handler iter17, 10:38Z): `sacctmgr show qos protected` => MaxWall 02:00:00, MaxJobsPU=1, MaxSubmitPU=1.
+# Only one protected job per user is allowed; task 5 already used it (now completed), so task 0 was moved to protected
+# and tasks 1-3 were refused ("Job violates accounting/QOS policy"). A protected resubmit of 1-3 would hit the same
+# MaxSubmitPU=1 limit, so NO resubmit was made (the single infrastructure resubmit is unused). Tasks 1-3 stay on
+# general QOS (Requeue=1; a preempted task restarts from scratch, partial runs are never used).
+# (rc=0 above is tee's exit code; the scontrol refusals for 1-3 are the real outcome)
+2026-11-30T11:10:15Z squeue --start for general tasks: s1 16:27Z, s2 2026-12-01T07:00Z, s3 2026-12-01T09:01Z (H100/H200 nodes unk*). Plan: chain the single protected slot s0->s1->s2->s3 via scripts/iter17_babysit.sh (each ~1.5h on A100); iteration deadline 17:30Z.
+2026-11-30T11:59:18Z task 1: qos=protected
+2026-11-30T11:59:43Z task 1 (protected): ExcNodeList=g003,g004,g005,g006,g007,g008,g009,g010,k001,k002,k003,j004-ds (o001 re-allowed: sacctmgr shows monsoon/interactive Preempt=general only, so protected QOS is not preemptible there; A100s all busy, --start estimate was 2026-12-01T22:05Z)
+2026-11-30T12:55:09Z task 2: qos=protected, o001 allowed
+2026-11-30T13:40:21Z task 3: qos=protected, o001 allowed
+2026-11-30T13:40:41Z task 3 protected PENDING Resources (o001 4/4 GPUs alloc, A100s busy); --start estimate 2026-12-01T11:18Z. Waiting; A40/L40S stay excluded (~3h per run > protected MaxWall 2h).
+2026-11-30T13:45:46Z task 3 started 13:43:49Z on j005-ds (protected)

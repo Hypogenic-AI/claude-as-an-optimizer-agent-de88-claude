@@ -1,0 +1,1 @@
+Agent claude_agent s0-5 state on disk at the start of iteration 17 (parent b60a221 = iteration-12 live Opus --lr_prior weights; ckpt md5 == results/md5/opus_s012_new.md5 (s0-2) + opus_live_after.md5 (s3-5); logs == git HEAD b60a221). Archived 2026-11-30T00:36:18Z.

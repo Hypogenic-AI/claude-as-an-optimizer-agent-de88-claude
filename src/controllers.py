@@ -42,6 +42,20 @@ class Rule:
                     tools_used=["ema_eval"] if rep["progress"] >= 0.85 else [])
 
 
+class Scripted:
+    """SMOKE/GATE ONLY (iteration 16 schedule-equivalence gate): returns pre-declared ops {decision_index: [ops]} through the
+    normal decision path (step-0 filter, apply_ops, logging). Never used for a scored arm."""
+    backend = "scripted"
+    def __init__(self, spec):
+        self.ops = {int(k): v for k, v in json.loads(spec or "{}").items()}
+        self.refused = []
+    def note_refused(self, di, ops):
+        self.refused.append(dict(decision=di, ops=ops))
+    def decide(self, di, rep, tr):
+        ops = list(self.ops.get(di, []))
+        return dict(action=action_name(ops), ops=ops, rationale="scripted gate ops")
+
+
 class Random:
     backend = "random"
     def __init__(self, seed):
@@ -114,6 +128,19 @@ class Claude:
         self.cadence = args.cadence
         self.dec_points = None  # set by the harness (includes any --extra_decision_fracs)
         self.lr_prior_on = bool(getattr(args, "lr_prior", False))
+        # Iteration 14: --lr_prior_v3 <prior_table.json> replaces paragraph (b) (6.5M-token sweep) of the --lr_prior block with a
+        # full-budget tuning-seed table + OBJECTIVE sentence + FIELD NOTE. None = off (prompt byte-identical to iteration 12).
+        self.lr_prior_v3 = getattr(args, "lr_prior_v3", None)
+        self.prior_v3_logged = None
+        if self.lr_prior_v3:
+            assert self.lr_prior_on, "--lr_prior_v3 replaces paragraph (b) of --lr_prior; pass --lr_prior too"
+            self.prior_v3_logged = self._lr_prior_v3_b_text()
+        # Iteration 15: --lr_ramp_steps N > 0 (harness ramps LR increases over N steps); only the paragraph-(c) mechanics sentence
+        # changes. 0 = off (prompt byte-identical).
+        self.lr_ramp_steps = int(getattr(args, "lr_ramp_steps", 0) or 0)
+        # Iteration 16: --step0_decision (first decision at step 0, before warmup; only set_lr = warmup target). Off = prompt
+        # byte-identical to iteration 15.
+        self.step0 = bool(getattr(args, "step0_decision", False))
         self.probe_min_frac = float(getattr(args, "probe_min_frac", 0.0) or 0.0)
         self.uw_fix = bool(getattr(args, "uw_fix", False))
         extra = [float(x) for x in (getattr(args, "ema_extra_betas", "") or "").split(",") if x.strip()]
@@ -154,6 +181,9 @@ class Claude:
         pts = self.dec_points or regular
         extra = [x for x in pts if all(abs(x - r) > 1e-6 for r in regular)]
         txt = f"{len(pts)} decision points (every {int(self.cadence*100)}% of the budget"
+        if self.step0:  # --step0_decision: the 0.0 point is described separately (not "right after warmup")
+            extra = [x for x in extra if x > 1e-9]
+            txt += ", plus a first point at step 0, before training starts"
         early = [x for x in extra if x < 0.5]
         late = [x for x in extra if x >= 0.5]
         if early:
@@ -164,6 +194,30 @@ class Claude:
             txt += ", plus a late finalization point at " + ", ".join(f"{x*100:g}%" for x in late) + " of the budget"
         return txt + ")"
 
+    def _lr_prior_v3_b_text(self):
+        """Iteration 14: paragraph (b) of the prior block, built from results/tuning/prior_table.json (src/make_prior_table.py;
+        tuning seeds 100-103 only). Parts: (i) per-seed table + per-LR summary, (ii) OBJECTIVE sentence (a true description of
+        scoring/interface.md: mean paired per-seed held-out loss; no targets, no values), (iii) FIELD NOTE from the tuning runs.
+        No number from the scored seeds 0-5, the test split or the scorer enters it. No action is prescribed."""
+        p = self.lr_prior_v3 if os.path.isabs(self.lr_prior_v3) else os.path.join(ROOT, self.lr_prior_v3)
+        tab = json.load(open(p))
+        assert tab["rows"] and all(int(r["seed"]) >= 100 for r in tab["rows"]), "prior table must only contain tuning seeds (>=100)"
+        rows = [dict(peak_lr=r["peak_lr"], seed=r["seed"], final_val_loss=r["final_val_loss"]) for r in tab["rows"]]
+        summ = [dict(peak_lr=x["peak_lr"], n=x["n"], mean=x["mean_final_val"], sd=x["sd_final_val"], min=x["min_final_val"],
+                     max=x["max_final_val"], n_diverged=x["n_diverged"]) for x in tab["summary"]]
+        seeds = sorted({r["seed"] for r in rows})
+        return (
+            "(b) Full-budget AdamW-WSD peak-LR sweep (constant peak LR after the 200-step warmup, then linear decay to 0 from 60% of "
+            "the budget, i.e. over the last 40%; same model, data, batch and 300M-token budget; wd 0.1, clip 1.0, final weights = "
+            f"last weights), separate tuning seeds {seeds[0]}-{seeds[-1]}, not this run. Final validation loss per run:\n"
+            + json.dumps(rows) + "\n"
+            "Per peak LR (sd = sample standard deviation across seeds; n_diverged = runs whose final loss exceeded 5):\n"
+            + json.dumps(summ) + "\n"
+            "OBJECTIVE: This run is scored together with other seeds by the mean final held-out loss across seeds. There is no "
+            "penalty for variance itself. Choose what minimises expected final loss.\n"
+            "FIELD NOTE (from these tuning runs): In these runs mid-run training loss was lower at lower peak LR; the higher-LR runs "
+            "gained only during the decay. Mid-run loss-curve comparisons between peak LRs are therefore biased toward lower LR.\n")
+
     def _lr_prior_text(self):
         import glob
         rows = []
@@ -172,21 +226,52 @@ class Claude:
             sched = "wsd(linear decay over last 40% to 0)" if "_wsd_" in os.path.basename(f) else "cosine(to 0.1x)"
             rows.append(dict(schedule=sched, peak_lr=d["start_recipe"]["peak_lr"], final_val_loss=d["val_loss"]))
         rows.sort(key=lambda r: (r["schedule"], r["peak_lr"]))
+        if self.lr_prior_v3:
+            para_b = self.prior_v3_logged
+        else:
+            para_b = (
+                "(b) An archived, very short sweep from an earlier pilot of this project (GPT-2 small, same data, seed 0, complete runs of "
+                "only 6.5M tokens = 400 steps at 16K tokens/step, 20-step warmup; final validation loss was still ~6.3-6.9, i.e. very "
+                "early training). Final validation loss by peak LR:\n" + json.dumps(rows) + "\n"
+                "Caveat: this is short-horizon, different-batch evidence from a regime dominated by early-training dynamics; it may "
+                "not reflect the best LR over 300M tokens (in either direction).\n")
+        if self.step0:
+            mech = ("the first decision point is at step 0, before training starts; only the peak LR (the warmup target, reached at "
+                    "step 200) can be set there, and the 200-step warmup then rises directly to it. ")
+            later = "Later "
+        else:
+            mech = "warmup (200 steps) has already ended at the first decision point; "
+            later = ""
+        if self.lr_ramp_steps > 0:
+            setlr = (later + f"set_lr increases are applied as a linear ramp from the current LR to the new peak over the next {self.lr_ramp_steps} "
+                     f"steps (~{self.lr_ramp_steps * 32768 / 1e6:.1f}M tokens, no extra token cost); decreases are immediate ")
+        else:
+            setlr = later + "set_lr changes the peak LR immediately "
         return (
             "PRIOR EVIDENCE (not from this run; use your own judgement on how much weight it deserves):\n"
             "(a) The transferred peak LR 6e-4 was tuned for ~0.5M tokens/step over ~10B tokens. This run uses 32K tokens/step "
             "(16x smaller batch) and a ~33x shorter horizon. Common small-batch practice for 124M-parameter AdamW models trained "
             "for a few hundred million tokens uses peak LRs of roughly 1e-3 to 3e-3; the right value for this run is not known.\n"
-            "(b) An archived, very short sweep from an earlier pilot of this project (GPT-2 small, same data, seed 0, complete runs of "
-            "only 6.5M tokens = 400 steps at 16K tokens/step, 20-step warmup; final validation loss was still ~6.3-6.9, i.e. very "
-            "early training). Final validation loss by peak LR:\n" + json.dumps(rows) + "\n"
-            "Caveat: this is short-horizon, different-batch evidence from a regime dominated by early-training dynamics; it may "
-            "not reflect the best LR over 300M tokens (in either direction).\n"
-            "(c) Mechanics: warmup (200 steps) has already ended at the first decision point; set_lr changes the peak LR immediately "
+            + para_b +
+            "(c) Mechanics: " + mech + setlr +
             "(the constant phase then runs at the new value, and any planned decay starts from it). start_decay's min_lr_ratio may be "
             "set to 0. A branch_probe can compare candidate peak LRs (e.g. {} control vs {\"peak_lr\": x}) on the same upcoming data, "
             "at the token cost stated in the EVIDENCE TOOLS section; remember short probes measure only the next few hundred steps."
         )
+
+    STEP0_TEXT = ("STEP-0 DECISION: This decision is before training starts; only the peak LR (the warmup target, reached at step 200) "
+                  "can be set now; schedule/decay, wd, clip and other ops become available from the 10% decision, where in-run evidence exists.")
+
+    def _is_step0(self, rep):
+        return self.step0 and rep.get("main_step", None) == 0 and rep.get("tokens_total", None) == 0
+
+    def note_refused(self, di, ops):
+        """--step0_decision: ops refused at the step-0 decision are recorded in the agent's memory (shown at later decisions)."""
+        for m in reversed(self.memory):
+            if m.get("decision") == di:
+                m["op_refused"] = dict(ops=ops, reason="only set_lr (peak LR / warmup target) is applied at the step-0 decision; "
+                                       "other ops are available from the 10% decision")
+                break
 
     def _probe_blocked(self, rep):
         return self.probe_min_frac > 0 and rep.get("progress", 1.0) < self.probe_min_frac
@@ -274,6 +359,8 @@ class Claude:
                          "segment_main_steps and segment_mean_lr describe that segment, and total_over_sqrt_steps / total_over_steps are the "
                          "total divided by sqrt(steps) / steps. It can be compared across tensors and decisions as a gauge of effective step size; "
                          "per-step update/weight ratios around 1e-3 are commonly cited for AdamW pretraining, but this is a heuristic, not a target.")
+        if self._is_step0(rep):
+            parts.append(self.STEP0_TEXT)
         parts.append("CURRENT TRAINING STATE (validation split only):\n" + json.dumps(rep))
         if fr is not None:
             parts.append(self._final_review_text(fr))
@@ -415,4 +502,5 @@ def load_replay(src_dir, arm, arch, seed):
 
 
 def make_controller(a):
-    return {"frozen": lambda: Frozen(), "rule": lambda: Rule(), "random": lambda: Random(a.seed), "claude": lambda: Claude(a)}[a.controller]()
+    return {"frozen": lambda: Frozen(), "rule": lambda: Rule(), "random": lambda: Random(a.seed), "claude": lambda: Claude(a),
+            "scripted": lambda: Scripted(getattr(a, "scripted_ops", None))}[a.controller]()

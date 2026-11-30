@@ -1,0 +1,96 @@
+{
+ "steps": [
+  400,
+  600,
+  1000
+ ],
+ "n_hist": 240,
+ "lr_max_abs_diff_vs_static": 0.0,
+ "lr_n_compared": 240,
+ "decisions": [
+  {
+   "i": 0,
+   "step": 0,
+   "progress": 0.0,
+   "action": "set_lr",
+   "ops": [
+    {
+     "op": "set_lr",
+     "peak_lr": 0.002
+    }
+   ],
+   "op_refused": [],
+   "recipe_after": {
+    "peak_lr": 0.002,
+    "wd": 0.1,
+    "clip": 1.0,
+    "decay_start": 0.9,
+    "decay_shape": "linear",
+    "min_lr_ratio": 0.1
+   }
+  },
+  {
+   "i": 1,
+   "step": 916,
+   "progress": 0.1,
+   "action": "start_decay",
+   "ops": [
+    {
+     "op": "start_decay",
+     "at_fraction": 0.6,
+     "shape": "linear",
+     "min_lr_ratio": 0.0
+    }
+   ],
+   "op_refused": null,
+   "recipe_after": {
+    "peak_lr": 0.002,
+    "wd": 0.1,
+    "clip": 1.0,
+    "decay_start": 0.6,
+    "decay_shape": "linear",
+    "min_lr_ratio": 0.0
+   }
+  }
+ ],
+ "lr_ramps": [],
+ "train_loss_smoothed50": {
+  "100": {
+   "smoke_step0": 6.8239,
+   "static2e3_s100": 6.8266
+  },
+  "200": {
+   "smoke_step0": 6.4389,
+   "static2e3_s100": 6.4394
+  },
+  "400": {
+   "smoke_step0": 6.0241,
+   "static2e3_s100": 6.0347
+  },
+  "600": {
+   "smoke_step0": 5.6175,
+   "static2e3_s100": 5.6407
+  },
+  "1000": {
+   "smoke_step0": 5.1614,
+   "static2e3_s100": 5.2014
+  },
+  "1195": {
+   "smoke_step0": 4.9451,
+   "static2e3_s100": 4.9917
+  }
+ },
+ "diff_vs_static": {
+  "400": -0.0106,
+  "600": -0.0232,
+  "1000": -0.04
+ },
+ "val_at_1200": 4.96663,
+ "gpu": [
+  "NVIDIA A100 80GB PCIe",
+  "NVIDIA H200"
+ ],
+ "lr_pass": true,
+ "loss_pass": false,
+ "GATE_c": "FAIL"
+}

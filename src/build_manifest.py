@@ -10,8 +10,22 @@ runs = []
 # Slurm job that produced each Claude-agent checkpoint (iteration 11 provenance repair: s0-2 + c05 s0 rerun live in 2344465)
 AGENT_JOB = {("claude_agent", 0): 2344465, ("claude_agent", 1): 2344465, ("claude_agent", 2): 2344465, ("claude_c05", 0): 2344465,
              ("claude_agent", 3): 2344426, ("claude_agent", 4): 2344426, ("claude_agent", 5): 2344426}
+# Iteration 16: primary claude_agent s0-5 rerun LIVE with --step0_decision + --lr_prior_v3 + --lr_ramp_steps 300 (array id in
+# results/array_jobid_iter16; one logged infrastructure resubmit allowed, results/array_jobid_iter16_resubmit maps "seed job" lines).
+_p16 = os.path.join(ROOT, "results/array_jobid_iter16")
+if os.path.exists(_p16):
+    for s in range(6):
+        AGENT_JOB[("claude_agent", s)] = int(open(_p16).read().strip())
+    _r16 = os.path.join(ROOT, "results/array_jobid_iter16_resubmit")
+    if os.path.exists(_r16):
+        for l in open(_r16):
+            if l.strip():
+                AGENT_JOB[("claude_agent", int(l.split()[0]))] = int(l.split()[1])
 for f in sorted(glob.glob(os.path.join(ROOT, "results/runs/*.json"))):
     d = json.load(open(f))
+    # tuning seeds (>=100, arm tune_*) live under results/tuning/ and must never enter the scored manifest
+    assert d["seed"] < 100 and not d["arm"].startswith("tune_"), f"tuning-seed run must not enter the manifest: {f}"
+    assert not d["checkpoint"].startswith("results/tuning"), f
     if not os.path.exists(os.path.join(ROOT, d["checkpoint"])):
         continue
     dl = os.path.join(ROOT, d["decision_log"]) if d["decision_log"] else None

@@ -6,7 +6,124 @@
 > design and protocol, and reports behaviour from the decision logs. The only loss numbers here are **validation-split**
 > statistics the harness logged (`results/analysis.json`); held-out test results come only from the scorer and are authoritative.
 
-## Iteration 12: full-budget static LR sweep (current scored state; array 2344517)
+## Iteration 17: step-0 peak-LR decision, live Opus, 6/6 seeds harvested (array 2346163; current scored state)
+
+**Change vs the parent b60a221 (agent design, carried over from attempts 3/4 without modification).**
+- The first decision is offered at step 0, before the first optimizer step (`--step0_decision`). It replaces the 3% point
+  (`--extra_decision_fracs 1.0`).
+- Only `set_lr` is applied there: it sets the warmup target, so the 200-step warmup rises directly to the chosen peak.
+  Any other op at step 0 is refused and logged as `op_refused`.
+- It comes with the tuning-seed LR prior `--lr_prior_v3` (seeds 100–103, disjoint from the scored seeds; with the
+  OBJECTIVE sentence "mean over seeds, no variance penalty") and `--lr_ramp_steps 300` for later LR raises.
+- Code, run list and sbatch are those of commit 28852b7, ported with `git show` and byte-identical.
+- With every new flag off, the prompt is byte-identical to b60a221 (`artifacts/prompt_diff_iter16/`). Gate (c) was
+  re-declared as a same-job, same-GPU check and was met by job 2345782 (see planning.md and T45/T47).
+
+**Pre-declared protocol.**
+- All 6 seeds are primary whatever their loss: no reruns on loss and no seed selection.
+- Live `claude-opus-5-5` at every one of the 66 decisions, with no replay (T18/T19).
+- Preempted partial runs are never used.
+
+### What each seed did (decision logs; validation split only)
+| seed | GPU | step-0 LR | 10% decision | 90% → end | final weights | val (EMA) | val (last weights) | static 2e-3 val | agent − static |
+|---|---|---|---|---|---|---|---|---|---|
+| s0 | A100 | 2e-3 | `start_decay` 0.6 / linear / floor 0 | continue | EMA β 0.99 | 3.84805 | 3.85079 | 3.85085 | +0.0028 better |
+| s1 | H200 | 2e-3 | same | continue | EMA β 0.99 | 3.88452 | 3.88731 | 3.88464 | +0.0001 better |
+| s2 | H200 | 2e-3 | same | continue | EMA β 0.99 | 3.84748 | 3.85010 | 3.84477 | −0.0027 worse |
+| s3 | A100 | 2e-3 | same | continue | EMA β 0.99 | 3.85731 | 3.86049 | 3.85348 | −0.0038 worse |
+| s4 | A100 | 2e-3 | same | continue | EMA β 0.99 | 3.84340 | 3.84665 | 3.87174 | +0.0283 better |
+| s5 | A100 | 2e-3 | same | continue | EMA β 0.99 | 3.87599 | 3.87855 | 3.84258 | −0.0334 worse |
+
+- **Step 0.** 6/6 seeds chose `set_lr 2e-3`.
+  - 4/6 rationales cite the objective explicitly (mean loss over seeds and/or no variance penalty): s1, s3, s4, s5.
+  - s0 and s2 cite only "best mean final loss" in the sweep.
+  - All 6 reject 3e-3 as a divergence risk.
+- **10% decision.** 6/6 seeds set `start_decay` at 0.6, linear, floor 0, which is exactly the static WSD shape.
+- **20–90%.** `continue` throughout. No probes were requested, so no budget tokens were spent.
+- **Refused ops.** None: no seed tried a non-`set_lr` op at step 0.
+- **LR ramps.** None were triggered (`lr_ramps = []`), since there was no later LR raise.
+- **End of budget.** 6/6 chose EMA β 0.99 after the free `ema_eval` / `avg_eval`. EMA beat the last weights by
+  0.0026–0.0033 on val in every seed.
+- **Non-default actions.** 18/66 (3 per seed).
+- **Tokens.** 300,023,808 per run (`budget_ratio` 1.0).
+
+**Schedule diff (job 2347820, `MODE=live scripts/schedule_gate.sbatch` → `results/tuning/schedule_gate/live_iter16_schedule_diff.json`).**
+- For all 6 seeds the realised per-step LR, wd, clip and beta2 are identical to static `adamw_wsd_lr2.0e-3` at every one
+  of the 9156 steps: 0 differing steps, ∑LR ratio 1.00000.
+- The reconstruction equals the logged LR exactly.
+- **The agent arm is therefore the static-2e-3 recipe plus an EMA(0.99) finalization.** Every difference from static on a
+  given seed is run-to-run trajectory variance plus the EMA gain.
+
+### Validation outcome (`results/analysis.json`; held-out test numbers come only from the scorer)
+- **Agent mean val 3.85946** vs best static `adamw_wsd_lr2.0e-3` 3.85801: **−0.0014 [−0.022, +0.019]** (3/6 seeds better).
+  The parent b60a221 was −0.0183.
+- vs 1.0e-3 static: +0.0109.
+- vs 1.5e-3 static: +0.0243.
+- **vs frozen: +0.0505 [0.030, 0.071]** (6/6 seeds).
+- vs parent agent (b60a221, same seeds): +0.0169 [−0.008, +0.042].
+
+**Run-to-run variance dominates the paired comparison.** With an identical recipe and seed, the 2e-3 runs are bimodal:
+roughly 3.84–3.86 ("good" mode) vs 3.87–3.89 ("bad" mode).
+- s5: the static run landed in the good mode (3.8426) and the agent run in the bad mode (3.8760), so the agent was 0.033
+  worse on val with the same per-step schedule.
+- s4: the reverse, +0.028.
+- s1: both runs were in the bad mode.
+- The 4 tuning seeds of 2e-3 show the same spread: 3.875 / 3.841 / 3.842 / 3.891.
+- The systematic part of the agent's effect is the EMA gain, about +0.003 on val. The ±0.03 per-seed differences are
+  noise (T16: training is not bit-reproducible).
+- n = 6 cannot resolve a difference of a few thousandths against a per-seed sd of about 0.02.
+
+### Infrastructure, preemption and log-repair history (all logged in `results/archive_iter17_preempted/`)
+1. **Submission.** Submitted 2026-11-30 00:37 UTC on general QOS.
+   - Tasks 0–3 were **preempted on o001 by monsoon QOS** (07:30–08:30 UTC) and auto-requeued. Their partial logs are in
+     `s{0..3}_preempt_*`, unused.
+   - o001 was then excluded for general tasks.
+   - Task 5 got `qos=protected` and completed at 09:38 (A100, j005-ds).
+2. **Attempt 4 was scored in a mixed state.** The previous comment handler hit its 8-hour limit with only s5 finished, and
+   attempt 4 was scored with the step-0 s5 checkpoint mixed with the parent's s0–4 checkpoints and the parent's logs. It
+   was rejected (−0.0188).
+   - NeuriCo's reset (10:32) restored only git-tracked files. The new s5 checkpoint was left beside the parent's s5 logs,
+     and running task 4 kept appending to the restored s4 logs. The reset also removed `dsi-slurm-artifacts/` (the
+     pending tasks' stdout directory).
+3. **This iteration (10:36 onwards).**
+   - Recreated `dsi-slurm-artifacts/2346163/`.
+   - `scontrol update qos=protected`: accepted for task 0 and refused for 1–3. `sacctmgr` shows
+     protected MaxJobsPU = MaxSubmitPU = 1, so a protected resubmit would also be refused. **No resubmit was made.**
+   - The single protected slot was chained s0 → s1 → s2 → s3 by `scripts/iter17_babysit.sh` (the `--start` estimates
+     on general were 16:28 / tomorrow).
+   - For the protected task, o001 was re-allowed. `sacctmgr` lists monsoon/interactive as preempting only `general`.
+     s1 and s2 ran there on H200.
+   - No further preemption occurred. Final placement:
+
+     | task | node | GPU | elapsed |
+     |---|---|---|---|
+     | s0 | g002 | A100 | 1h14 |
+     | s1 | o001 | H200 | 52m |
+     | s2 | o001 | H200 | 44m |
+     | s3 | j005-ds | A100 | 1h19 |
+     | s4 | j005-ds | A100, general QOS | 1h25 |
+     | s5 | j005-ds | A100 | 1h30 |
+
+     Per-task states are in `dsi-slurm-artifacts/2346163/job.json` and `results/iter17_array_state{,_final}.txt`.
+4. **Log repair (login node, text only).**
+   - **s5.** Run JSON, decisions and agent_raw were restored from 28852b7. Its checkpoint mtime 09:38:09 is inside the
+     task's Start–End window, and its md5 is in no archived list.
+   - **s4.** `src/repair_iter17_logs.py --seed 4 --write` rebuilt the logs as 28852b7's decisions 0–6 plus the 4 lines
+     appended after the parent's 11.
+     - It asserts `decision_index` 0..10 contiguous, monotone `tokens_seen` ending at 300,023,808, all `claude-opus-5-5`
+       via `claude_cli`, and no replay.
+     - It cross-checked the result against the task's run JSON.
+     - The pre-repair files are in `s4_prerepair/`.
+   - **s0–s3** wrote fresh logs. The parent copies are in git HEAD and `results/archive_iter17_pre/`.
+5. **Integrity (`results/opus_live_report.json`, 20/20 checks pass).**
+   - 66 live Opus decisions, raw calls not replayed, all runs used prior v3.
+   - All 6 new agent checkpoint md5s (`results/md5/iter17_new.md5`) are new: they equal no archived agent checkpoint.
+   - Non-agent checkpoints are unchanged vs `iter16_before.md5` / `iter17_nonagent_before.md5`, and tuning checkpoints
+     are unchanged.
+   - No tuning seed is in the manifest.
+   - The static sweep stays at 1.0/1.5/2.0e-3 × 6. The `adamw_wsd_lr3.0e-3_*` checkpoints stay out of the manifest.
+
+## Iteration 12: full-budget static LR sweep (static arms still current; array 2344517)
 
 **Why.** `scoring/interface.md` defines the static arm as "a static recipe tuned at the full budget". Up to iteration 11 the
 static arm was one untuned recipe (`adamw_wsd_lr1.5e-3`), so "gain over best static" meant "gain over one plausible recipe".
@@ -92,7 +209,7 @@ best static arm on held-out test on its own, and its choice is authoritative.
 The iteration-11 section below is still accurate for the agent arms. Only its "vs static" comparison is superseded by the
 3-arm sweep above.
 
-## Iteration 11: provenance repair (agent arms still current; static comparison superseded by iteration 12; preflight 2344455, array 2344465)
+## Iteration 11: provenance repair (agent arms superseded by iteration 17; static comparison superseded by iteration 12; preflight 2344455, array 2344465)
 
 **Why the rerun was needed.** The manifest of iteration 10 paired Opus decision logs with checkpoints from a different run.
 - When iteration 10 was rejected, the harness state was restored, and `results/ckpt/claude_agent_gpt2_small_s{0,1,2}.pt` came
@@ -343,7 +460,9 @@ The agent and frozen arms start from a recipe transferred from a much longer, la
 
 **Main caveats.**
 - (Updated in iteration 12.) The static arm is now a 3-point full-budget peak-LR sweep of AdamW-WSD (1.0e-3, 1.5e-3,
-  2.0e-3; 6 seeds each). The best on validation, 2.0e-3, is ahead of the agent by 0.018 on 5/6 seeds. The decay fraction
+  2.0e-3; 6 seeds each). The best on validation is 2.0e-3. It was ahead of the iteration-12 agent by 0.018 on 5/6 seeds.
+  In iteration 17 (step-0 decision) the agent picks exactly the static-2e-3 schedule plus EMA, and the val gap is −0.0014
+  [−0.022, +0.019], which is within run-to-run noise. The decay fraction
   and floor were not swept, the LR sweep does not bracket the optimum on the high side, and Muon/Lion statics were not run.
 - The rule, random and 5%-cadence arms have one seed each.
 - The Llama-style transfer study was not run at 300M (Section 7).

@@ -1,0 +1,14 @@
+ac36ec854e1d64f8f82e746572c5175b  results/tuning/ckpt/tune_wsd_lr1.0e-3_gpt2_small_s100.pt
+33d8fa4fd91375ef25581f3bcda872c1  results/tuning/ckpt/tune_wsd_lr1.0e-3_gpt2_small_s101.pt
+e4928a695165630fb552e7cde1d324fe  results/tuning/ckpt/tune_wsd_lr1.0e-3_gpt2_small_s102.pt
+e61daef1765dd0d1d777aab560af59d9  results/tuning/ckpt/tune_wsd_lr1.0e-3_gpt2_small_s103.pt
+51fc87ee041ea24659b87d90129ff319  results/tuning/ckpt/tune_wsd_lr1.5e-3_gpt2_small_s100.pt
+2608658f363c66874216336c569f9af2  results/tuning/ckpt/tune_wsd_lr1.5e-3_gpt2_small_s101.pt
+887c477201a30c4ca394d0023197659a  results/tuning/ckpt/tune_wsd_lr1.5e-3_gpt2_small_s102.pt
+62c2966f6f5d41800e3f16865280f19b  results/tuning/ckpt/tune_wsd_lr1.5e-3_gpt2_small_s103.pt
+0eeb5820664cb35b02cf3288f92740a9  results/tuning/ckpt/tune_wsd_lr2.0e-3_gpt2_small_s100.pt
+fd889568605b8c63691395672639848e  results/tuning/ckpt/tune_wsd_lr2.0e-3_gpt2_small_s101.pt
+c41c8a0db1294fa9550d695f0dc880dd  results/tuning/ckpt/tune_wsd_lr2.0e-3_gpt2_small_s102.pt
+24082d1fa04f7be2eb2250477c68b210  results/tuning/ckpt/tune_wsd_lr2.0e-3_gpt2_small_s103.pt
+9fde5c79c06256c03c09a017bd7e1f73  results/tuning/ckpt/tune_wsd_lr3.0e-3_gpt2_small_s100.pt
+afe15d107bcc40850d5b1236a2c432c7  results/tuning/ckpt/tune_wsd_lr3.0e-3_gpt2_small_s101.pt

@@ -1,0 +1,1 @@
+Task 2346163_0 (s0) PREEMPTED on o001 at 2026-11-30T07:30:37 after 31.6 min (reached decision 3, p=0.3); Slurm auto-requeued it. Partial logs only (no ckpt/run JSON written). Not used for any result. Step-0 choice in this partial run: set_lr 2e-3; 10%: start_decay 0.6 linear 0 (see decisions_partial.jsonl).

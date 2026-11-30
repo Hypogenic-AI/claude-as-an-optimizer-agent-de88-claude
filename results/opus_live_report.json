@@ -1,9 +1,9 @@
 {
  "primary": {
   "0": {
-   "val_loss": 3.87049,
+   "val_loss": 3.84805,
    "gpu": "NVIDIA A100 80GB PCIe",
-   "wall_s": 2335.7,
+   "wall_s": 4304.5,
    "tokens": 300023808,
    "n_decisions": 11,
    "nondefault": 3,
@@ -13,7 +13,7 @@
     "beta": 0.99
    },
    "final_recipe": {
-    "peak_lr": 0.0012,
+    "peak_lr": 0.002,
     "wd": 0.1,
     "clip": 1.0,
     "decay_start": 0.6,
@@ -31,17 +31,17 @@
     "avg_eval",
     "ema_eval"
    ],
-   "agent_wall_s": 92.3,
+   "agent_wall_s": 73.1,
    "nondefault_ops": [
-    "3% set_lr [{\"op\": \"set_lr\", \"peak_lr\": 0.0012}]",
+    "0% set_lr [{\"op\": \"set_lr\", \"peak_lr\": 0.002}]",
     "10% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.6, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
     "100% set_final_weights [{\"op\": \"set_final_weights\", \"mode\": \"ema\", \"beta\": 0.99}]"
    ]
   },
   "1": {
-   "val_loss": 3.87037,
+   "val_loss": 3.88452,
    "gpu": "NVIDIA H200",
-   "wall_s": 1078.4,
+   "wall_s": 2941.5,
    "tokens": 300023808,
    "n_decisions": 11,
    "nondefault": 3,
@@ -51,10 +51,10 @@
     "beta": 0.99
    },
    "final_recipe": {
-    "peak_lr": 0.0012,
+    "peak_lr": 0.002,
     "wd": 0.1,
     "clip": 1.0,
-    "decay_start": 0.65,
+    "decay_start": 0.6,
     "decay_shape": "linear",
     "min_lr_ratio": 0.0
    },
@@ -69,56 +69,17 @@
     "avg_eval",
     "ema_eval"
    ],
-   "agent_wall_s": 88.9,
+   "agent_wall_s": 71.6,
    "nondefault_ops": [
-    "3% compound [{\"op\": \"set_lr\", \"peak_lr\": 0.0012}, {\"op\": \"start_decay\", \"at_fraction\": 0.75, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
-    "30% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.65, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
+    "0% set_lr [{\"op\": \"set_lr\", \"peak_lr\": 0.002}]",
+    "10% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.6, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
     "100% set_final_weights [{\"op\": \"set_final_weights\", \"mode\": \"ema\", \"beta\": 0.99}]"
    ]
   },
   "2": {
-   "val_loss": 3.89104,
-   "gpu": "NVIDIA A100 80GB PCIe",
-   "wall_s": 2442.3,
-   "tokens": 300023808,
-   "n_decisions": 11,
-   "nondefault": 4,
-   "final_mode": {
-    "mode": "ema",
-    "k": 2,
-    "beta": 0.99
-   },
-   "final_recipe": {
-    "peak_lr": 0.0015,
-    "wd": 0.1,
-    "clip": 1.0,
-    "decay_start": 0.6,
-    "decay_shape": "linear",
-    "min_lr_ratio": 0.0
-   },
-   "models": [
-    "claude-opus-5-5"
-   ],
-   "backends": [
-    "claude_cli"
-   ],
-   "any_replayed": false,
-   "tools": [
-    "avg_eval",
-    "ema_eval"
-   ],
-   "agent_wall_s": 105.8,
-   "nondefault_ops": [
-    "3% set_lr [{\"op\": \"set_lr\", \"peak_lr\": 0.0015}]",
-    "10% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.7, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
-    "50% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.6, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
-    "100% set_final_weights [{\"op\": \"set_final_weights\", \"mode\": \"ema\", \"beta\": 0.99}]"
-   ]
-  },
-  "3": {
-   "val_loss": 3.87862,
-   "gpu": "NVIDIA A100 80GB PCIe",
-   "wall_s": 2405.0,
+   "val_loss": 3.84748,
+   "gpu": "NVIDIA H200",
+   "wall_s": 2557.5,
    "tokens": 300023808,
    "n_decisions": 11,
    "nondefault": 3,
@@ -128,7 +89,7 @@
     "beta": 0.99
    },
    "final_recipe": {
-    "peak_lr": 0.001,
+    "peak_lr": 0.002,
     "wd": 0.1,
     "clip": 1.0,
     "decay_start": 0.6,
@@ -146,17 +107,55 @@
     "avg_eval",
     "ema_eval"
    ],
-   "agent_wall_s": 88.5,
+   "agent_wall_s": 73.5,
    "nondefault_ops": [
-    "3% set_lr [{\"op\": \"set_lr\", \"peak_lr\": 0.001}]",
+    "0% set_lr [{\"op\": \"set_lr\", \"peak_lr\": 0.002}]",
+    "10% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.6, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
+    "100% set_final_weights [{\"op\": \"set_final_weights\", \"mode\": \"ema\", \"beta\": 0.99}]"
+   ]
+  },
+  "3": {
+   "val_loss": 3.85731,
+   "gpu": "NVIDIA A100 80GB PCIe",
+   "wall_s": 4608.9,
+   "tokens": 300023808,
+   "n_decisions": 11,
+   "nondefault": 3,
+   "final_mode": {
+    "mode": "ema",
+    "k": 2,
+    "beta": 0.99
+   },
+   "final_recipe": {
+    "peak_lr": 0.002,
+    "wd": 0.1,
+    "clip": 1.0,
+    "decay_start": 0.6,
+    "decay_shape": "linear",
+    "min_lr_ratio": 0.0
+   },
+   "models": [
+    "claude-opus-5-5"
+   ],
+   "backends": [
+    "claude_cli"
+   ],
+   "any_replayed": false,
+   "tools": [
+    "avg_eval",
+    "ema_eval"
+   ],
+   "agent_wall_s": 78.7,
+   "nondefault_ops": [
+    "0% set_lr [{\"op\": \"set_lr\", \"peak_lr\": 0.002}]",
     "10% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.6, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
     "100% set_final_weights [{\"op\": \"set_final_weights\", \"mode\": \"ema\", \"beta\": 0.99}]"
    ]
   },
   "4": {
-   "val_loss": 3.88164,
-   "gpu": "NVIDIA H200",
-   "wall_s": 1209.5,
+   "val_loss": 3.8434,
+   "gpu": "NVIDIA A100 80GB PCIe",
+   "wall_s": 4804.4,
    "tokens": 300023808,
    "n_decisions": 11,
    "nondefault": 3,
@@ -166,45 +165,7 @@
     "beta": 0.99
    },
    "final_recipe": {
-    "peak_lr": 0.001,
-    "wd": 0.1,
-    "clip": 1.0,
-    "decay_start": 0.6,
-    "decay_shape": "linear",
-    "min_lr_ratio": 0.02
-   },
-   "models": [
-    "claude-opus-5-5"
-   ],
-   "backends": [
-    "claude_cli"
-   ],
-   "any_replayed": false,
-   "tools": [
-    "avg_eval",
-    "ema_eval"
-   ],
-   "agent_wall_s": 97.7,
-   "nondefault_ops": [
-    "3% set_lr [{\"op\": \"set_lr\", \"peak_lr\": 0.001}]",
-    "10% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.6, \"shape\": \"linear\", \"min_lr_ratio\": 0.02}]",
-    "100% set_final_weights [{\"op\": \"set_final_weights\", \"mode\": \"ema\", \"beta\": 0.99}]"
-   ]
-  },
-  "5": {
-   "val_loss": 3.86591,
-   "gpu": "NVIDIA A100 80GB PCIe",
-   "wall_s": 2382.6,
-   "tokens": 300023808,
-   "n_decisions": 11,
-   "nondefault": 2,
-   "final_mode": {
-    "mode": "ema",
-    "k": 2,
-    "beta": 0.99
-   },
-   "final_recipe": {
-    "peak_lr": 0.0012,
+    "peak_lr": 0.002,
     "wd": 0.1,
     "clip": 1.0,
     "decay_start": 0.6,
@@ -222,9 +183,48 @@
     "avg_eval",
     "ema_eval"
    ],
-   "agent_wall_s": 87.3,
+   "agent_wall_s": 69.8,
    "nondefault_ops": [
-    "3% compound [{\"op\": \"set_lr\", \"peak_lr\": 0.0012}, {\"op\": \"start_decay\", \"at_fraction\": 0.6, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
+    "0% set_lr [{\"op\": \"set_lr\", \"peak_lr\": 0.002}]",
+    "10% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.6, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
+    "100% set_final_weights [{\"op\": \"set_final_weights\", \"mode\": \"ema\", \"beta\": 0.99}]"
+   ]
+  },
+  "5": {
+   "val_loss": 3.87599,
+   "gpu": "NVIDIA A100 80GB PCIe",
+   "wall_s": 5272.0,
+   "tokens": 300023808,
+   "n_decisions": 11,
+   "nondefault": 3,
+   "final_mode": {
+    "mode": "ema",
+    "k": 2,
+    "beta": 0.99
+   },
+   "final_recipe": {
+    "peak_lr": 0.002,
+    "wd": 0.1,
+    "clip": 1.0,
+    "decay_start": 0.6,
+    "decay_shape": "linear",
+    "min_lr_ratio": 0.0
+   },
+   "models": [
+    "claude-opus-5-5"
+   ],
+   "backends": [
+    "claude_cli"
+   ],
+   "any_replayed": false,
+   "tools": [
+    "avg_eval",
+    "ema_eval"
+   ],
+   "agent_wall_s": 69.9,
+   "nondefault_ops": [
+    "0% set_lr [{\"op\": \"set_lr\", \"peak_lr\": 0.002}]",
+    "10% start_decay [{\"op\": \"start_decay\", \"at_fraction\": 0.6, \"shape\": \"linear\", \"min_lr_ratio\": 0.0}]",
     "100% set_final_weights [{\"op\": \"set_final_weights\", \"mode\": \"ema\", \"beta\": 0.99}]"
    ]
   }
@@ -232,7 +232,24 @@
  "checks": {
   "primary_all_live_opus_11_decisions_full_budget": true,
   "c05_opus": true,
-  "no_ckpt_equals_archived_sonnet": true
+  "no_ckpt_equals_archived_sonnet": true,
+  "iter16_agent_ckpts_new_not_archived": true,
+  "iter16_agent_ckpt_md5_equals_current_file": true,
+  "iter16_non_agent_ckpts_unchanged": true,
+  "iter16_tuning_ckpts_unchanged": true,
+  "iter16_66_live_opus_decisions": true,
+  "iter16_raw_calls_live_not_replayed": true,
+  "iter16_agent_runs_used_prior_v3": true,
+  "iter16_prior_text_identical_across_seeds_and_has_objective": true,
+  "iter16_no_tuning_seed_in_manifest": true,
+  "iter16_primary_flags": true,
+  "iter16_step0_mechanics_in_prompt": true,
+  "iter16_step0_decision_at_token0": true,
+  "iter16_step0_only_set_lr_applied": true,
+  "iter16_no_ramp_at_step0": true,
+  "iter16_schedule_reconstruction_matches_logged_lr": true,
+  "iter16_ramp_300_on_and_in_prompt": true,
+  "iter16_ramp_costs_no_tokens": true
  },
  "c05": {
   "val_loss": 3.88782,
@@ -272,12 +289,12 @@
   ]
  },
  "ckpt_md5": {
-  "claude_agent_s0": "f7b2cee9dc2d3230d948b00ef82df7a7",
-  "claude_agent_s1": "579e7b98d6e439b3fdee6e2f85a3dcef",
-  "claude_agent_s2": "6679b730bcb83eefdde59b5e1f31ddea",
-  "claude_agent_s3": "1d91723a473097e5aa5a6098fb7801a5",
-  "claude_agent_s4": "192bccab3ee3e31d6da61343f4e61f54",
-  "claude_agent_s5": "3587ea44839426fef1054e3aaaec11f6",
+  "claude_agent_s0": "a8e2df31735cd2128479c5861cf80906",
+  "claude_agent_s1": "4a62e00c0101b878c03b923d664926f2",
+  "claude_agent_s2": "3a7c9b2dfa45997df95a25cf7c8aa750",
+  "claude_agent_s3": "52397007c47390c4a09acc8834da7d3b",
+  "claude_agent_s4": "df0901c70de2335e98ce04417ca6c8c3",
+  "claude_agent_s5": "7ace1d8eea2a575bda1a393e3b1cc66c",
   "claude_c05_s0": "054ebc649b685d5d61b0fa3431f4b503"
  },
  "n_archived_sonnet_ckpts": 7,
@@ -292,19 +309,19 @@
     5
    ],
    "per_seed": [
-    0.0379,
-    0.03253,
-    0.01798,
-    0.0327,
-    0.03468,
-    0.04597
+    0.06034,
+    0.01838,
+    0.06154,
+    0.05401,
+    0.07292,
+    0.03589
    ],
-   "mean": 0.03363,
+   "mean": 0.05051,
    "ci95": [
-    0.024,
-    0.0432
+    0.0296,
+    0.0714
    ],
-   "p": 0.0003
+   "p": 0.0016
   },
   "vs_static": {
    "seeds": [
@@ -316,19 +333,19 @@
     5
    ],
    "per_seed": [
-    0.00884,
-    0.0128,
-    -0.00161,
-    0.00845,
-    0.00534,
-    0.01073
+    0.03128,
+    -0.00135,
+    0.04195,
+    0.02976,
+    0.04358,
+    0.00065
    ],
-   "mean": 0.00742,
+   "mean": 0.02431,
    "ci95": [
-    0.0021,
-    0.0128
+    0.0034,
+    0.0452
    ],
-   "p": 0.0158
+   "p": 0.0303
   }
  },
  "val_sonnet_variants": {
@@ -417,6 +434,732 @@
     ],
     "p": 0.0023
    }
+  }
+ },
+ "iter16": {
+  "agent_ckpt_md5": {
+   "results/ckpt/claude_agent_gpt2_small_s0.pt": "a8e2df31735cd2128479c5861cf80906",
+   "results/ckpt/claude_agent_gpt2_small_s1.pt": "4a62e00c0101b878c03b923d664926f2",
+   "results/ckpt/claude_agent_gpt2_small_s2.pt": "3a7c9b2dfa45997df95a25cf7c8aa750",
+   "results/ckpt/claude_agent_gpt2_small_s3.pt": "52397007c47390c4a09acc8834da7d3b",
+   "results/ckpt/claude_agent_gpt2_small_s4.pt": "df0901c70de2335e98ce04417ca6c8c3",
+   "results/ckpt/claude_agent_gpt2_small_s5.pt": "7ace1d8eea2a575bda1a393e3b1cc66c"
+  },
+  "n_archived_ckpts_compared": 31,
+  "n_non_agent_ckpts_checked": 33,
+  "prior_v3_text": [
+   "PRIOR EVIDENCE (not from this run; use your own judgement on how much weight it deserves):\n(a) The transferred peak LR 6e-4 was tuned for ~0.5M tokens/step over ~10B tokens. This run uses 32K tokens/step (16x smaller batch) and a ~33x shorter horizon. Common small-batch practice for 124M-parameter AdamW models trained for a few hundred million tokens uses peak LRs of roughly 1e-3 to 3e-3; the right value for this run is not known.\n(b) Full-budget AdamW-WSD peak-LR sweep (constant peak LR after the 200-step warmup, then linear decay to 0 from 60% of the budget, i.e. over the last 40%; same model, data, batch and 300M-token budget; wd 0.1, clip 1.0, final weights = last weights), separate tuning seeds 100-103, not this run. Final validation loss per run:\n[{\"peak_lr\": 0.001, \"seed\": 100, \"final_val_loss\": 3.87037}, {\"peak_lr\": 0.001, \"seed\": 101, \"final_val_loss\": 3.87621}, {\"peak_lr\": 0.001, \"seed\": 102, \"final_val_loss\": 3.87349}, {\"peak_lr\": 0.001, \"seed\": 103, \"final_val_loss\": 3.88095}, {\"peak_lr\": 0.0015, \"seed\": 100, \"final_val_loss\": 3.88341}, {\"peak_lr\": 0.0015, \"seed\": 101, \"final_val_loss\": 3.88707}, {\"peak_lr\": 0.0015, \"seed\": 102, \"final_val_loss\": 3.88458}, {\"peak_lr\": 0.0015, \"seed\": 103, \"final_val_loss\": 3.88552}, {\"peak_lr\": 0.002, \"seed\": 100, \"final_val_loss\": 3.87518}, {\"peak_lr\": 0.002, \"seed\": 101, \"final_val_loss\": 3.8412}, {\"peak_lr\": 0.002, \"seed\": 102, \"final_val_loss\": 3.84246}, {\"peak_lr\": 0.002, \"seed\": 103, \"final_val_loss\": 3.8913}, {\"peak_lr\": 0.003, \"seed\": 100, \"final_val_loss\": 3.88356}, {\"peak_lr\": 0.003, \"seed\": 101, \"final_val_loss\": 6.69458}]\nPer peak LR (sd = sample standard deviation across seeds; n_diverged = runs whose final loss exceeded 5):\n[{\"peak_lr\": 0.001, \"n\": 4, \"mean\": 3.8753, \"sd\": 0.0045, \"min\": 3.8704, \"max\": 3.8809, \"n_diverged\": 0}, {\"peak_lr\": 0.0015, \"n\": 4, \"mean\": 3.8851, \"sd\": 0.0015, \"min\": 3.8834, \"max\": 3.8871, \"n_diverged\": 0}, {\"peak_lr\": 0.002, \"n\": 4, \"mean\": 3.8625, \"sd\": 0.0248, \"min\": 3.8412, \"max\": 3.8913, \"n_diverged\": 0}, {\"peak_lr\": 0.003, \"n\": 2, \"mean\": 5.2891, \"sd\": 1.9877, \"min\": 3.8836, \"max\": 6.6946, \"n_diverged\": 1}]\nOBJECTIVE: This run is scored together with other seeds by the mean final held-out loss across seeds. There is no penalty for variance itself. Choose what minimises expected final loss.\nFIELD NOTE (from these tuning runs): In these runs mid-run training loss was lower at lower peak LR; the higher-LR runs gained only during the decay. Mid-run loss-curve comparisons between peak LRs are therefore biased toward lower LR.\n(c) Mechanics: the first decision point is at step 0, before training starts; only the peak LR (the warmup target, reached at step 200) can be set there, and the 200-step warmup then rises directly to it. Later set_lr increases are applied as a linear ramp from the current LR to the new peak over the next 300 steps (~9.8M tokens, no extra token cost); decreases are immediate (the constant phase then runs at the new value, and any planned decay starts from it). start_decay's min_lr_ratio may be set to 0. A branch_probe can compare candidate peak LRs (e.g. {} control vs {\"peak_lr\": x}) on the same upcoming data, at the token cost stated in the EVIDENCE TOOLS section; remember short probes measure only the next few hundred steps."
+  ],
+  "first_decision_step0": {
+   "0": {
+    "progress": 0.0,
+    "tokens_seen": 0,
+    "step0_decision": true,
+    "op_refused": [],
+    "action": "set_lr",
+    "ops": [
+     {
+      "op": "set_lr",
+      "peak_lr": 0.002
+     }
+    ],
+    "peak_lr_set": 0.002,
+    "cites_objective_terms": [
+     "objective",
+     "expected",
+     "mean",
+     "variance",
+     "risk"
+    ],
+    "hypothesis": "The transferred peak LR of 6e-4 is probably too low for a 32K-token batch over a 300M-token horizon. In the prior full-budget WSD sweep, 2e-3 had the lowest mean final loss (3.8625; 1e-3 was 3.8753 and 1.5e-3 was 3.8851) and none of its runs diverged. 3e-3 diverged in 1 of 2 runs. I expect 2e-3, combined with a long decay set at the 10% decision point (about the last 40%, close to the sweep's setup), to beat both 6e-4 and 1e-3 on expected final loss. The cost is somewhat higher variance across seeds, which the objective does not penalise.",
+    "rationale": "2e-3 had the best mean final loss across seeds in the prior sweep without diverging, and 3e-3 is too risky. If the run shows instability (loss spikes or a rising gradient norm) before the decay starts, I can lower the LR immediately at a later decision point. From the 10% point I will move the decay start much earlier than the transferred 90%."
+   },
+   "1": {
+    "progress": 0.0,
+    "tokens_seen": 0,
+    "step0_decision": true,
+    "op_refused": [],
+    "action": "set_lr",
+    "ops": [
+     {
+      "op": "set_lr",
+      "peak_lr": 0.002
+     }
+    ],
+    "peak_lr_set": 0.002,
+    "cites_objective_terms": [
+     "objective",
+     "expected",
+     "mean"
+    ],
+    "hypothesis": "The transferred 6e-4 peak LR is too low for a 32K-token batch over a 300M-token horizon. In the prior full-budget WSD sweep, which used this model, data and batch with a 40% linear decay, 2e-3 had the lowest mean final loss (3.8625). That compares with 3.8753 at 1e-3 and 3.8851 at 1.5e-3, while 3e-3 diverged in one of its two runs. The 2e-3 runs varied a lot between seeds (3.841 to 3.891), which suggests occasional instability, but none diverged. I expect 2e-3 to give the lowest expected final loss as long as I later fix the decay to start earlier (about 55-60% of the budget, decaying to near 0) and watch for loss spikes, lowering the LR if they appear.",
+    "rationale": "Under the mean-loss objective, the prior sweep favours 2e-3: it has the best mean and no divergences, while 3e-3 is unsafe. Only the warmup target can be set at step 0. At 10% I plan to move decay_start to about 0.6, set min_lr_ratio to about 0, and keep clip at 1.0 as a guard against instability."
+   },
+   "2": {
+    "progress": 0.0,
+    "tokens_seen": 0,
+    "step0_decision": true,
+    "op_refused": [],
+    "action": "set_lr",
+    "ops": [
+     {
+      "op": "set_lr",
+      "peak_lr": 0.002
+     }
+    ],
+    "peak_lr_set": 0.002,
+    "cites_objective_terms": [
+     "expected",
+     "mean",
+     "risk"
+    ],
+    "hypothesis": "The transferred peak LR of 6e-4 is likely too low for this small batch and short horizon. In the full-budget WSD sweep, 2e-3 had the lowest mean final loss (3.8625, with 0 of 4 runs diverging), against 3.8753 at 1e-3 and 3.885 at 1.5e-3. 3e-3 diverged in 1 of 2 runs, so it is too risky. 2e-3 varies more between seeds (sd 0.025), probably because of occasional instability, but its expected loss is still the best. Because the field note says mid-run loss favours lower LR, I will not judge this choice by mid-run loss alone. I will watch for spikes or divergence and lower the LR if they appear.",
+    "rationale": "2e-3 had the lowest mean final loss in the matched-budget sweep and none of its 4 runs diverged; 3e-3 is too risky. At the 10% decision point I plan to move the decay to a long WSD decay, roughly the last 40% and down to about 0, to match how the sweep ran, and to step down if training becomes unstable."
+   },
+   "3": {
+    "progress": 0.0,
+    "tokens_seen": 0,
+    "step0_decision": true,
+    "op_refused": [],
+    "action": "set_lr",
+    "ops": [
+     {
+      "op": "set_lr",
+      "peak_lr": 0.002
+     }
+    ],
+    "peak_lr_set": 0.002,
+    "cites_objective_terms": [
+     "expected",
+     "mean",
+     "variance",
+     "risk"
+    ],
+    "hypothesis": "The transferred 6e-4 peak LR is too low for 32K-token batches over a 300M-token budget. In the full-budget WSD sweep, 2e-3 gave the best mean final loss (3.8625, against 3.8753 at 1e-3 and 3.8851 at 1.5e-3), with no divergences in 4 seeds. Its spread was large, though, and 3e-3 diverged in 1 of 2 runs, so 2e-3 is probably close to the stability edge. I expect 2e-3 plus a longer decay, which I plan to set at the 10% decision, to beat 6e-4 by a wide margin and 1e-3 by about 0.01 in expectation.",
+    "rationale": "Pick the peak LR with the lowest expected final loss in the matching-budget sweep, since only the mean counts and variance is not penalized. Divergence risk is lower than at 3e-3, and I can manage it later with clipping, an immediate LR cut, or a rollback to the step-0 snapshot. At the 10% decision I will move the decay start much earlier (about 0.6) and set min_lr toward 0, to match the sweep's schedule."
+   },
+   "4": {
+    "progress": 0.0,
+    "tokens_seen": 0,
+    "step0_decision": true,
+    "op_refused": [],
+    "action": "set_lr",
+    "ops": [
+     {
+      "op": "set_lr",
+      "peak_lr": 0.002
+     }
+    ],
+    "peak_lr_set": 0.002,
+    "cites_objective_terms": [
+     "expected",
+     "mean",
+     "variance"
+    ],
+    "hypothesis": "The transferred peak LR of 6e-4 is probably too low for 32K-token batches and a 300M-token horizon. In the full-budget WSD sweep, 2e-3 had the lowest mean final loss (3.8625, n=4, none diverged), ahead of 1e-3 (3.8753) and 1.5e-3 (3.8851). 3e-3 diverged in 1 of 2 runs. I expect 2e-3 to give the lowest expected final loss, provided the decay is later lengthened to roughly the last 40% and runs to about 0, as in the sweep. Any instability can be handled at later decision points by cutting the LR (cuts apply immediately) or by rolling back to a snapshot.",
+    "rationale": "The sweep favours 2e-3 on mean loss, and the score is the mean across seeds with no penalty for variance. 3e-3 is too likely to diverge, and 6e-4 is below the tested range, which already showed diminishing returns at 1e-3. From the 10% decision onward I plan to change the decay to linear from about 60% of the budget down to min_lr_ratio near 0, matching the setup of the sweep runs."
+   },
+   "5": {
+    "progress": 0.0,
+    "tokens_seen": 0,
+    "step0_decision": true,
+    "op_refused": [],
+    "action": "set_lr",
+    "ops": [
+     {
+      "op": "set_lr",
+      "peak_lr": 0.002
+     }
+    ],
+    "peak_lr_set": 0.002,
+    "cites_objective_terms": [
+     "mean",
+     "variance"
+    ],
+    "hypothesis": "In the matched-budget sweep, a peak LR of 2e-3 had the lowest mean final loss (3.8625, vs 3.8753 at 1e-3). The higher LR only pays off during the decay phase. At 3e-3, one of the two runs diverged, so 2e-3 is near the stability edge but has not diverged in 4 seeds. The transferred 6e-4 is likely too low for a 32K-token batch and a 300M-token horizon. I expect a final loss of about 3.85-3.87, provided I also switch to a long decay at the 10% decision.",
+    "rationale": "Among the tested LRs, 2e-3 has the best mean final loss in the full-budget sweep at this batch size and budget. Variance carries no penalty, and LR decreases apply immediately, so if loss spikes or the grad norm looks unstable I can lower the LR at a later decision. At 10% I plan to move the decay to a long one: linear decay from about 0.6 of the budget to a min_lr_ratio of 0, matching the sweep setup."
+   }
+  },
+  "final_recipe": {
+   "0": {
+    "peak_lr": 0.002,
+    "wd": 0.1,
+    "clip": 1.0,
+    "decay_start": 0.6,
+    "decay_shape": "linear",
+    "min_lr_ratio": 0.0
+   },
+   "1": {
+    "peak_lr": 0.002,
+    "wd": 0.1,
+    "clip": 1.0,
+    "decay_start": 0.6,
+    "decay_shape": "linear",
+    "min_lr_ratio": 0.0
+   },
+   "2": {
+    "peak_lr": 0.002,
+    "wd": 0.1,
+    "clip": 1.0,
+    "decay_start": 0.6,
+    "decay_shape": "linear",
+    "min_lr_ratio": 0.0
+   },
+   "3": {
+    "peak_lr": 0.002,
+    "wd": 0.1,
+    "clip": 1.0,
+    "decay_start": 0.6,
+    "decay_shape": "linear",
+    "min_lr_ratio": 0.0
+   },
+   "4": {
+    "peak_lr": 0.002,
+    "wd": 0.1,
+    "clip": 1.0,
+    "decay_start": 0.6,
+    "decay_shape": "linear",
+    "min_lr_ratio": 0.0
+   },
+   "5": {
+    "peak_lr": 0.002,
+    "wd": 0.1,
+    "clip": 1.0,
+    "decay_start": 0.6,
+    "decay_shape": "linear",
+    "min_lr_ratio": 0.0
+   }
+  },
+  "final_mode": {
+   "0": {
+    "mode": "ema",
+    "k": 2,
+    "beta": 0.99
+   },
+   "1": {
+    "mode": "ema",
+    "k": 2,
+    "beta": 0.99
+   },
+   "2": {
+    "mode": "ema",
+    "k": 2,
+    "beta": 0.99
+   },
+   "3": {
+    "mode": "ema",
+    "k": 2,
+    "beta": 0.99
+   },
+   "4": {
+    "mode": "ema",
+    "k": 2,
+    "beta": 0.99
+   },
+   "5": {
+    "mode": "ema",
+    "k": 2,
+    "beta": 0.99
+   }
+  },
+  "n_nondefault": 18,
+  "val_paired_vs_static": {
+   "1.0e-3": {
+    "static_mean": 3.87032,
+    "seeds": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "per_seed": [
+     0.02045,
+     -0.01585,
+     0.01952,
+     0.01655,
+     0.03034,
+     -0.00586
+    ],
+    "mean": 0.01086,
+    "ci95": [
+     -0.0077,
+     0.0295
+    ],
+    "p": 0.1939
+   },
+   "1.5e-3": {
+    "static_mean": 3.88377,
+    "seeds": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "per_seed": [
+     0.03128,
+     -0.00135,
+     0.04195,
+     0.02976,
+     0.04358,
+     0.00065
+    ],
+    "mean": 0.02431,
+    "ci95": [
+     0.0034,
+     0.0452
+    ],
+    "p": 0.0303
+   },
+   "2.0e-3": {
+    "static_mean": 3.85801,
+    "seeds": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5
+    ],
+    "per_seed": [
+     0.0028,
+     0.00012,
+     -0.00271,
+     -0.00383,
+     0.02834,
+     -0.03341
+    ],
+    "mean": -0.00145,
+    "ci95": [
+     -0.0221,
+     0.0192
+    ],
+    "p": 0.864
+   }
+  },
+  "val_vs_parent_agent_b60a221": {
+   "parent_mean": 3.87635,
+   "seeds": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "per_seed": [
+    0.02244,
+    -0.01415,
+    0.04356,
+    0.02131,
+    0.03824,
+    -0.01008
+   ],
+   "mean": 0.01689,
+   "ci95": [
+    -0.0084,
+    0.0422
+   ],
+   "p": 0.147
+  },
+  "val_agent_mean": 3.85946,
+  "op_refused_total": 0,
+  "realised_schedule_vs_static2e-3": {
+   "0": {
+    "lr": {
+     "max_abs_diff": 0.0,
+     "n_steps_differ": 0,
+     "first_step_differ": null,
+     "last_step_differ": null,
+     "end_lr": {
+      "agent": 5.46089995631105e-07,
+      "static": 5.46089995631105e-07
+     },
+     "sum_lr_ratio": 1.0,
+     "sum_diff_steps_0_600": 0.0,
+     "sum_diff_steps_600_5493": 0.0,
+     "sum_diff_steps_5493_end": 0.0
+    },
+    "wd": 0,
+    "clip": 0,
+    "beta2": 0,
+    "reconstruction_vs_logged": 0.0
+   },
+   "1": {
+    "lr": {
+     "max_abs_diff": 0.0,
+     "n_steps_differ": 0,
+     "first_step_differ": null,
+     "last_step_differ": null,
+     "end_lr": {
+      "agent": 5.46089995631105e-07,
+      "static": 5.46089995631105e-07
+     },
+     "sum_lr_ratio": 1.0,
+     "sum_diff_steps_0_600": 0.0,
+     "sum_diff_steps_600_5493": 0.0,
+     "sum_diff_steps_5493_end": 0.0
+    },
+    "wd": 0,
+    "clip": 0,
+    "beta2": 0,
+    "reconstruction_vs_logged": 0.0
+   },
+   "2": {
+    "lr": {
+     "max_abs_diff": 0.0,
+     "n_steps_differ": 0,
+     "first_step_differ": null,
+     "last_step_differ": null,
+     "end_lr": {
+      "agent": 5.46089995631105e-07,
+      "static": 5.46089995631105e-07
+     },
+     "sum_lr_ratio": 1.0,
+     "sum_diff_steps_0_600": 0.0,
+     "sum_diff_steps_600_5493": 0.0,
+     "sum_diff_steps_5493_end": 0.0
+    },
+    "wd": 0,
+    "clip": 0,
+    "beta2": 0,
+    "reconstruction_vs_logged": 0.0
+   },
+   "3": {
+    "lr": {
+     "max_abs_diff": 0.0,
+     "n_steps_differ": 0,
+     "first_step_differ": null,
+     "last_step_differ": null,
+     "end_lr": {
+      "agent": 5.46089995631105e-07,
+      "static": 5.46089995631105e-07
+     },
+     "sum_lr_ratio": 1.0,
+     "sum_diff_steps_0_600": 0.0,
+     "sum_diff_steps_600_5493": 0.0,
+     "sum_diff_steps_5493_end": 0.0
+    },
+    "wd": 0,
+    "clip": 0,
+    "beta2": 0,
+    "reconstruction_vs_logged": 0.0
+   },
+   "4": {
+    "lr": {
+     "max_abs_diff": 0.0,
+     "n_steps_differ": 0,
+     "first_step_differ": null,
+     "last_step_differ": null,
+     "end_lr": {
+      "agent": 5.46089995631105e-07,
+      "static": 5.46089995631105e-07
+     },
+     "sum_lr_ratio": 1.0,
+     "sum_diff_steps_0_600": 0.0,
+     "sum_diff_steps_600_5493": 0.0,
+     "sum_diff_steps_5493_end": 0.0
+    },
+    "wd": 0,
+    "clip": 0,
+    "beta2": 0,
+    "reconstruction_vs_logged": 0.0
+   },
+   "5": {
+    "lr": {
+     "max_abs_diff": 0.0,
+     "n_steps_differ": 0,
+     "first_step_differ": null,
+     "last_step_differ": null,
+     "end_lr": {
+      "agent": 5.46089995631105e-07,
+      "static": 5.46089995631105e-07
+     },
+     "sum_lr_ratio": 1.0,
+     "sum_diff_steps_0_600": 0.0,
+     "sum_diff_steps_600_5493": 0.0,
+     "sum_diff_steps_5493_end": 0.0
+    },
+    "wd": 0,
+    "clip": 0,
+    "beta2": 0,
+    "reconstruction_vs_logged": 0.0
+   }
+  },
+  "ramps": {
+   "0": [],
+   "1": [],
+   "2": [],
+   "3": [],
+   "4": [],
+   "5": []
+  },
+  "cites_ramp_at_step0": {
+   "0": false,
+   "1": false,
+   "2": false,
+   "3": false,
+   "4": false,
+   "5": false
+  },
+  "train_loss_vs_static2e-3": {
+   "0": {
+    "400": {
+     "agent": 6.0542,
+     "static2e3": 6.0531,
+     "diff": 0.0011
+    },
+    "600": {
+     "agent": 5.7366,
+     "static2e3": 5.7109,
+     "diff": 0.0257
+    },
+    "1000": {
+     "agent": 5.1881,
+     "static2e3": 5.2031,
+     "diff": -0.015
+    }
+   },
+   "1": {
+    "400": {
+     "agent": 5.9809,
+     "static2e3": 5.9768,
+     "diff": 0.0041
+    },
+    "600": {
+     "agent": 5.6868,
+     "static2e3": 5.686,
+     "diff": 0.0008
+    },
+    "1000": {
+     "agent": 5.1445,
+     "static2e3": 5.123,
+     "diff": 0.0215
+    }
+   },
+   "2": {
+    "400": {
+     "agent": 6.0463,
+     "static2e3": 6.0421,
+     "diff": 0.0042
+    },
+    "600": {
+     "agent": 5.6628,
+     "static2e3": 5.6234,
+     "diff": 0.0394
+    },
+    "1000": {
+     "agent": 5.1525,
+     "static2e3": 5.1324,
+     "diff": 0.0201
+    }
+   },
+   "3": {
+    "400": {
+     "agent": 6.0072,
+     "static2e3": 6.0128,
+     "diff": -0.0056
+    },
+    "600": {
+     "agent": 5.6722,
+     "static2e3": 5.6621,
+     "diff": 0.0101
+    },
+    "1000": {
+     "agent": 5.2122,
+     "static2e3": 5.2139,
+     "diff": -0.0017
+    }
+   },
+   "4": {
+    "400": {
+     "agent": 6.0621,
+     "static2e3": 6.0649,
+     "diff": -0.0028
+    },
+    "600": {
+     "agent": 5.6917,
+     "static2e3": 5.7041,
+     "diff": -0.0124
+    },
+    "1000": {
+     "agent": 5.2541,
+     "static2e3": 5.2467,
+     "diff": 0.0074
+    }
+   },
+   "5": {
+    "400": {
+     "agent": 5.9745,
+     "static2e3": 5.9851,
+     "diff": -0.0106
+    },
+    "600": {
+     "agent": 5.6409,
+     "static2e3": 5.6496,
+     "diff": -0.0087
+    },
+    "1000": {
+     "agent": 5.1757,
+     "static2e3": 5.1994,
+     "diff": -0.0237
+    }
+   }
+  },
+  "later_decisions": {
+   "0": [
+    {
+     "progress": 0.1,
+     "action": "start_decay",
+     "ops": [
+      {
+       "op": "start_decay",
+       "at_fraction": 0.6,
+       "shape": "linear",
+       "min_lr_ratio": 0.0
+      }
+     ]
+    },
+    {
+     "progress": 1.0,
+     "action": "set_final_weights",
+     "ops": [
+      {
+       "op": "set_final_weights",
+       "mode": "ema",
+       "beta": 0.99
+      }
+     ]
+    }
+   ],
+   "1": [
+    {
+     "progress": 0.1,
+     "action": "start_decay",
+     "ops": [
+      {
+       "op": "start_decay",
+       "at_fraction": 0.6,
+       "shape": "linear",
+       "min_lr_ratio": 0.0
+      }
+     ]
+    },
+    {
+     "progress": 1.0,
+     "action": "set_final_weights",
+     "ops": [
+      {
+       "op": "set_final_weights",
+       "mode": "ema",
+       "beta": 0.99
+      }
+     ]
+    }
+   ],
+   "2": [
+    {
+     "progress": 0.1,
+     "action": "start_decay",
+     "ops": [
+      {
+       "op": "start_decay",
+       "at_fraction": 0.6,
+       "shape": "linear",
+       "min_lr_ratio": 0.0
+      }
+     ]
+    },
+    {
+     "progress": 1.0,
+     "action": "set_final_weights",
+     "ops": [
+      {
+       "op": "set_final_weights",
+       "mode": "ema",
+       "beta": 0.99
+      }
+     ]
+    }
+   ],
+   "3": [
+    {
+     "progress": 0.1,
+     "action": "start_decay",
+     "ops": [
+      {
+       "op": "start_decay",
+       "at_fraction": 0.6,
+       "shape": "linear",
+       "min_lr_ratio": 0.0
+      }
+     ]
+    },
+    {
+     "progress": 1.0,
+     "action": "set_final_weights",
+     "ops": [
+      {
+       "op": "set_final_weights",
+       "mode": "ema",
+       "beta": 0.99
+      }
+     ]
+    }
+   ],
+   "4": [
+    {
+     "progress": 0.1,
+     "action": "start_decay",
+     "ops": [
+      {
+       "op": "start_decay",
+       "at_fraction": 0.6,
+       "shape": "linear",
+       "min_lr_ratio": 0.0
+      }
+     ]
+    },
+    {
+     "progress": 1.0,
+     "action": "set_final_weights",
+     "ops": [
+      {
+       "op": "set_final_weights",
+       "mode": "ema",
+       "beta": 0.99
+      }
+     ]
+    }
+   ],
+   "5": [
+    {
+     "progress": 0.1,
+     "action": "start_decay",
+     "ops": [
+      {
+       "op": "start_decay",
+       "at_fraction": 0.6,
+       "shape": "linear",
+       "min_lr_ratio": 0.0
+      }
+     ]
+    },
+    {
+     "progress": 1.0,
+     "action": "set_final_weights",
+     "ops": [
+      {
+       "op": "set_final_weights",
+       "mode": "ema",
+       "beta": 0.99
+      }
+     ]
+    }
+   ]
   }
  }
 }

@@ -57,7 +57,7 @@ class Data:
         return out
 
 
-def lr_at(rec, step, p):
+def _lr_sched(rec, step, p):
     """WSD / cosine schedule as a function of budget progress p (all tokens counted)."""
     peak = rec["peak_lr"]
     if step < WARMUP:
@@ -70,6 +70,17 @@ def lr_at(rec, step, p):
     f = {"linear": 1 - q, "cosine": 0.5 * (1 + math.cos(math.pi * q)), "sqrt": 1 - math.sqrt(q)}[shape]
     mr = rec.get("min_lr_ratio", 0.0)
     return peak * (mr + (1 - mr) * f)
+
+
+def lr_at(rec, step, p):
+    """Scheduled LR, plus the optional --lr_ramp_steps re-warmup: if rec has an `lr_ramp` (only ever set when the flag is > 0 and
+    an op raised the LR), the LR moves linearly from the LR applied at the op (`from_lr`) to the normal schedule value over
+    `steps` main-trajectory steps. Without `lr_ramp` this is exactly the legacy schedule."""
+    sched = _lr_sched(rec, step, p)
+    r = rec.get("lr_ramp")
+    if r and r["start_step"] <= step < r["start_step"] + r["steps"]:
+        return r["from_lr"] + (sched - r["from_lr"]) * (step - r["start_step"]) / r["steps"]
+    return sched
 
 
 def make_opt(model, rec):
@@ -120,6 +131,8 @@ class Trainer:
         self.probe_streams = 0
         self.probe_min_frac = 0.0  # --probe_min_frac: branch_probe unavailable at decisions with progress below this (0 = always)
         self.uw_fix = False    # --uw_fix: measure update/weight ratios against the PREVIOUS decision (see set_uw_ref / report)
+        self.lr_ramp_steps = 0  # --lr_ramp_steps: LR increases ramp linearly over this many main steps (0 = legacy instant)
+        self.lr_ramps = []      # every ramp created on the main trajectory (logged in the run JSON)
         self.uw_ref = None     # dict(step, hist_len, w={name: cpu tensor}) = main-trajectory weights at the previous decision (after its ops)
 
     def probe_available(self):
@@ -390,6 +403,24 @@ class Trainer:
             final_weights_mode=self.final_mode,
         )
 
+    def report_step0(self):
+        """--step0_decision: state before the first optimizer step. Same keys as report(); fields that need training steps are
+        empty and labelled. The planned recipe is current_recipe (the transferred start recipe)."""
+        empty = "empty: no training steps yet (decision at step 0, before training starts)"
+        return dict(
+            budget_tokens=BUDGET, tokens_total=self.tokens_total, progress=round(self.p, 4),
+            main_step=self.step, remaining_tokens=BUDGET - self.tokens_total,
+            current_recipe=self.rec, current_lr=None,
+            current_lr_note="no optimizer step has been taken yet; warmup step 1 will use peak_lr/200 and step 200 reaches peak_lr",
+            val_history=[dict(tok_M=round(a / 1e6, 2), step=b, val=round(c, 4)) for a, b, c in self.evals],
+            val_history_note="the single entry is the validation loss of the initial (untrained) weights",
+            train_curve_smoothed50_every200steps=[], train_curve_note=empty,
+            segment_stats=empty,
+            update_to_weight_ratio_since_last_decision=empty,
+            snapshots_available=[dict(decision=s["decision"], step=s["step"], val=s["val"], rollback_ok=s["opt"] is not None) for s in self.snapshots],
+            final_weights_mode=self.final_mode,
+        )
+
     def final_state(self):
         m = self.final_mode.get("mode", "last")
         ema = self.ema_params(self.final_mode.get("beta")) if m == "ema" else None
@@ -443,16 +474,29 @@ def apply_ops(rec, ops, tr, dry=False):
     rec = dict(rec)
     for o in ops:
         op = o.get("op")
+        lr_before = lr_at(rec, tr.step, tr.p) if (getattr(tr, "lr_ramp_steps", 0) > 0 and op in ("set_lr", "set_params")
+                                                  and ("peak_lr" in o or "lr_mult" in o)) else None
         if op in ("set_lr", "set_params") and "peak_lr" in o:
             rec["peak_lr"] = float(np.clip(float(o["peak_lr"]), 1e-5, 2e-2))
         if op in ("set_lr", "set_params") and "lr_mult" in o:
             rec["peak_lr"] = float(np.clip(rec["peak_lr"] * float(o["lr_mult"]), 1e-5, 2e-2))
+        if lr_before is not None:
+            # --lr_ramp_steps N > 0 (iteration 15): an LR INCREASE (new scheduled LR above the LR applied right now) ramps linearly
+            # from the current LR over the next N main steps; a decrease is immediate (any running ramp is dropped). No token cost.
+            rec.pop("lr_ramp", None)
+            # iteration 16: an op issued at step 0 (--step0_decision, before the first optimizer step) never ramps: the 200-step
+            # warmup itself rises straight to the chosen peak (step-0 ops did not exist before, so legacy behaviour is unchanged)
+            if int(tr.step) > 0 and _lr_sched(rec, tr.step, tr.p) > lr_before:
+                rec["lr_ramp"] = dict(start_step=int(tr.step), from_lr=float(lr_before), steps=int(tr.lr_ramp_steps))
+                if not dry:
+                    tr.lr_ramps.append(dict(rec["lr_ramp"], to_peak_lr=rec["peak_lr"], progress=round(tr.p, 4)))
         if op in ("start_decay", "set_params") and ("at_fraction" in o or o.get("now")):
             af = o.get("at_fraction", "now")
             af = tr.p if (af == "now" or o.get("now")) else float(af)
             if af <= tr.p:  # starting decay now: rescale so lr continues from the current value smoothly
-                cur = lr_at(rec, tr.step, tr.p)
+                cur = lr_at(rec, tr.step, tr.p)  # includes a running --lr_ramp_steps ramp (continues from the mid-ramp LR)
                 rec["peak_lr"] = cur if cur > 0 else rec["peak_lr"]
+                rec.pop("lr_ramp", None)  # the decay now starts from `cur`; a ramp would otherwise pull the LR back down
                 af = tr.p
             rec["decay_start"] = float(np.clip(af, 0.0, 0.99))
         if op in ("start_decay", "set_params"):
@@ -488,6 +532,38 @@ def apply_ops(rec, ops, tr, dry=False):
     return rec
 
 
+STEP0_ALLOWED_OPS = ("set_lr",)
+
+
+def step0_filter(ops):
+    """--step0_decision: at the step-0 decision only set_lr (peak_lr / lr_mult = the warmup target) is applied. Every other op
+    (start_decay, set_wd, set_clip, set_params, set_final_weights, rollback, ...) is refused: not applied, returned separately
+    so the harness logs it and the controller can note it in its memory. Returns (applied_ops, refused_ops)."""
+    ok, refused = [], []
+    for o in ops:
+        if o.get("op") in STEP0_ALLOWED_OPS and ("peak_lr" in o or "lr_mult" in o):
+            ok.append(o)
+        else:
+            refused.append(o)
+    return ok, refused
+
+
+def decision_points(args, controller):
+    """Decision fractions (shared by run() and src/schedule_diff.py). Regular cadence points, plus agent-only
+    --extra_decision_fracs, plus (--step0_decision) one decision at progress 0.0 before the first optimizer step."""
+    if controller is None:
+        return []
+    n_dec = int(round(1 / args.cadence)) - 1
+    dec_points = [(i + 1) * args.cadence for i in range(n_dec)]
+    if args.extra_decision_fracs:
+        # agent-only extra decision points (e.g. 0.03 = right after warmup); sorted, de-duplicated, contiguous indices
+        extra = [float(x) for x in args.extra_decision_fracs.split(",") if x.strip()]
+        dec_points = sorted(set(round(x, 6) for x in dec_points + extra))
+    if getattr(args, "step0_decision", False):
+        dec_points = [0.0] + [x for x in dec_points if x > 1e-9]
+    return dec_points
+
+
 def run(args, controller):
     rec = json.loads(args.recipe)
     tr = Trainer(args.arch, args.seed, rec)
@@ -495,15 +571,18 @@ def run(args, controller):
     tr.uw_fix = bool(getattr(args, "uw_fix", False)) and controller is not None
     tr.ema_extra_betas = [float(x) for x in (getattr(args, "ema_extra_betas", "") or "").split(",") if x.strip()]
     tr.final_at_end = bool(getattr(args, "final_at_end", False)) and controller is not None
+    tr.lr_ramp_steps = int(getattr(args, "lr_ramp_steps", 0) or 0)
+    hook = None  # --test_set_lr "FRAC:LR" (smoke tests only, no controller): issue set_lr LR once at budget fraction FRAC
+    if getattr(args, "test_set_lr", None):
+        assert controller is None and args.out_dir != "results", "--test_set_lr is a smoke hook: no controller, out_dir != results"
+        hook = [float(x) for x in args.test_set_lr.split(":")]
     if tr.uw_fix:
         tr.set_uw_ref()
     t0 = time.time()
-    n_dec = int(round(1 / args.cadence)) - 1 if controller is not None else 0
-    dec_points = [(i + 1) * args.cadence for i in range(n_dec)]
-    if controller is not None and args.extra_decision_fracs:
-        # agent-only extra decision points (e.g. 0.03 = right after warmup); sorted, de-duplicated, contiguous indices
-        extra = [float(x) for x in args.extra_decision_fracs.split(",") if x.strip()]
-        dec_points = sorted(set(round(x, 6) for x in dec_points + extra))
+    dec_points = decision_points(args, controller)
+    step0 = bool(getattr(args, "step0_decision", False)) and controller is not None
+    if getattr(args, "scripted_ops", None):
+        assert args.controller == "scripted" and args.out_dir != "results", "--scripted_ops is a smoke/gate hook: out_dir != results"
     if controller is not None and hasattr(controller, "set_decision_points"):
         controller.set_decision_points(dec_points)
     st = dict(di=0, last_dec_step=0)
@@ -514,7 +593,8 @@ def run(args, controller):
         v = evaluate(tr.model, tr.vb)
         tr.evals.append((tr.tokens_total, tr.step, v))
         tr.snapshot(di)
-        rep = tr.report(st["last_dec_step"])
+        at_step0 = step0 and tr.step == 0 and not tr.hist
+        rep = tr.report_step0() if at_step0 else tr.report(st["last_dec_step"])
         td = time.time()
         pre_tools = []
         is_final = args.final_review and di == len(dec_points) - 1
@@ -533,6 +613,14 @@ def run(args, controller):
             ops = [o for o in ops if o.get("op") == "set_final_weights"]
             from controllers import action_name
             out["action"] = action_name(ops)
+        refused = None
+        if at_step0:
+            ops, refused = step0_filter(ops)
+            from controllers import action_name
+            out["action"] = action_name(ops)
+            if refused and hasattr(controller, "note_refused"):
+                controller.note_refused(di, refused)
+        n_ramps = len(tr.lr_ramps)
         tr.rec = apply_ops(tr.rec, ops, tr)
         if tr.uw_fix:
             tr.set_uw_ref()
@@ -541,6 +629,8 @@ def run(args, controller):
                      tool_results=out.get("tool_results"), final_review=rep.get("final_review"), agent_backend=controller.backend, model=getattr(controller, "model", None),
                      agent_tokens=out.get("agent_tokens", 0), wall_clock_s=round(time.time() - td, 1),
                      rationale=out.get("rationale", ""), hypothesis=out.get("hypothesis", ""), recipe_after=dict(tr.rec))
+        if tr.lr_ramp_steps > 0:  # flag-gated: ramp created by this decision's ops (None = none)
+            entry["lr_ramp"] = tr.lr_ramps[-1] if len(tr.lr_ramps) > n_ramps else None
         if tr.uw_fix:  # flag-gated: keep the ratios the agent saw (iteration-6 runs, job 2343684, predate this line)
             entry["uw_report"] = rep.get("update_to_weight_ratio_since_last_decision")
         rp = out.get("replay")
@@ -552,6 +642,9 @@ def run(args, controller):
                          replay_fidelity=dict(val_loss_source=rp["logged_val_loss"], abs_diff=round(abs(round(v, 4) - rp["logged_val_loss"]), 4)))
         elif getattr(controller, "replay", None) is not None:
             entry["replayed"] = False
+        if at_step0:  # flag-gated (--step0_decision)
+            entry["step0_decision"] = True
+            entry["op_refused"] = refused or []
         if ignored is not None:
             entry["ignored_ops_after_budget"] = ignored
             entry["final_mode_after"] = dict(tr.final_mode)
@@ -561,10 +654,18 @@ def run(args, controller):
         print(f"[decision {di}] p={tr.p:.3f} val={v:.4f} action={out['action']} ops={ops} tools={entry['tools_used']}", flush=True)
         st["di"] = di + 1; st["last_dec_step"] = tr.step
 
+    if step0 and dec_points and dec_points[0] == 0.0:
+        decision()  # step-0 decision: before the first optimizer step (initial weights, no training tokens)
     while tr.can_step():
+        if getattr(args, "test_max_steps", None) and tr.step >= args.test_max_steps:
+            break
         tr.train_step()
         tr.step += 1
         tr.update_ema()
+        if hook is not None and tr.p >= hook[0] - 1e-9:
+            tr.rec = apply_ops(tr.rec, [dict(op="set_lr", peak_lr=hook[1])], tr)
+            print(f"[test_set_lr] step {tr.step} p={tr.p:.4f} set_lr {hook[1]} ramps={tr.lr_ramps}", flush=True)
+            hook = None
         if controller is not None and st["di"] < len(dec_points) and tr.p >= dec_points[st["di"]] - 1e-9:
             decision()
         elif tr.step % 500 == 0:
@@ -588,6 +689,17 @@ def run(args, controller):
                 agent_tokens_total=sum(e["agent_tokens"] for e in log), gpu=torch.cuda.get_device_name(0),
                 hist=[dict(s=x["step"], t=x["tokens_total"], l=round(x["loss"], 4), lr=x["lr"]) for x in tr.hist[::5]],
                 evals=tr.evals)
+    if controller is not None and getattr(controller, "prior_v3_logged", None):  # iteration 14: exact prior block shown to the agent
+        summ["lr_prior_v3"] = dict(path=args.lr_prior_v3, text=controller._lr_prior_text())
+    if step0:
+        summ["step0_decision"] = True
+    if getattr(args, "scripted_ops", None):
+        summ["scripted_ops"] = args.scripted_ops
+    if tr.lr_ramp_steps > 0:
+        summ["lr_ramp_steps"] = tr.lr_ramp_steps
+        summ["lr_ramps"] = tr.lr_ramps
+    if getattr(args, "test_set_lr", None) or getattr(args, "test_max_steps", None):
+        summ["test_hook"] = dict(test_set_lr=args.test_set_lr, test_max_steps=args.test_max_steps)
     if getattr(args, "replay_decisions", None) and controller is not None:
         summ["replay_decisions"] = args.replay_decisions
         summ["replayed_decisions"] = [e["decision_index"] for e in log if e.get("replayed")]
@@ -604,11 +716,14 @@ def main():
     ap.add_argument("--arm", required=True); ap.add_argument("--arm_type", required=True)
     ap.add_argument("--arch", default="gpt2_small"); ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--recipe", required=True, help="JSON recipe")
-    ap.add_argument("--controller", default="none", choices=["none", "frozen", "rule", "random", "claude"])
+    ap.add_argument("--controller", default="none", choices=["none", "frozen", "rule", "random", "claude", "scripted"])
     ap.add_argument("--cadence", type=float, default=0.1)
     ap.add_argument("--extra_decision_fracs", default="", help="comma-separated extra decision fractions (agent arms only; default none)")
     ap.add_argument("--variant", default="full", help="agent design variant")
     ap.add_argument("--lr_prior", action="store_true", help="add the LR prior-evidence block to the Claude agent prompt (agent only)")
+    ap.add_argument("--lr_prior_v3", default=None,
+                    help="with --lr_prior: path to the tuning-seed prior table (results/tuning/prior_table.json); replaces the 6.5M-sweep "
+                         "paragraph with the full-budget tuning table + OBJECTIVE sentence + FIELD NOTE (agent only; default off)")
     ap.add_argument("--final_review", action="store_true",
                     help="at the LAST decision point, pre-compute EMA/averaging evals and show a finalization block (agent only)")
     ap.add_argument("--probe_min_frac", type=float, default=0.0,
@@ -624,6 +739,16 @@ def main():
                          "except the last re-issues the logged response for the same index instead of calling the CLI (hard failure on mismatch)")
     ap.add_argument("--replay_arm", default="claude_agent", help="arm name of the replay source logs")
     ap.add_argument("--model", default="claude-opus-5-5")
+    ap.add_argument("--lr_ramp_steps", type=int, default=0,
+                    help="LR increases from set_lr/lr_mult ramp linearly from the current LR to the new schedule over N main steps "
+                         "(no token cost); decreases stay immediate (default 0 = legacy instant change)")
+    ap.add_argument("--test_set_lr", default=None, help="SMOKE ONLY (no controller, out_dir != results): 'FRAC:LR' issues set_lr LR once at FRAC")
+    ap.add_argument("--test_max_steps", type=int, default=None, help="SMOKE ONLY: stop after this many main steps (budget/p unchanged)")
+    ap.add_argument("--step0_decision", action="store_true",
+                    help="agent only: add one decision at progress 0.0 before the first optimizer step, where only set_lr (the warmup "
+                         "target) is applied and every other op is refused (default off = byte-identical behaviour)")
+    ap.add_argument("--scripted_ops", default=None,
+                    help="SMOKE/GATE ONLY (--controller scripted, out_dir != results): JSON {decision_index: [ops]}; other decisions continue")
     ap.add_argument("--budget_steps", type=int, default=None)
     ap.add_argument("--out_dir", default="results")
     a = ap.parse_args()
@@ -631,8 +756,9 @@ def main():
         global BUDGET_STEPS, BUDGET
         BUDGET_STEPS = a.budget_steps; BUDGET = BUDGET_STEPS * TOK_PER_STEP
     name = f"{a.arm}_{a.arch}_s{a.seed}"
-    a.ckpt = os.path.join(ROOT, "results/ckpt", name + ".pt")
-    a.decision_log = os.path.join(ROOT, "results/decisions", name + ".jsonl")
+    # default out_dir=results keeps the legacy paths; any other out_dir (e.g. results/tuning) gets its own ckpt/ and decisions/
+    a.ckpt = os.path.join(ROOT, "results/ckpt" if a.out_dir == "results" else os.path.join(a.out_dir, "ckpt"), name + ".pt")
+    a.decision_log = os.path.join(ROOT, "results/decisions" if a.out_dir == "results" else os.path.join(a.out_dir, "decisions"), name + ".jsonl")
     a.summary = os.path.join(ROOT, a.out_dir, "runs", name + ".json")
     os.makedirs(os.path.dirname(a.decision_log), exist_ok=True); os.makedirs(os.path.dirname(a.summary), exist_ok=True)
     if os.path.exists(a.decision_log):
