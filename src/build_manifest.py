@@ -21,6 +21,11 @@ if os.path.exists(_p16):
         for l in open(_r16):
             if l.strip():
                 AGENT_JOB[("claude_agent", int(l.split()[0]))] = int(l.split()[1])
+# Iteration 19: primary claude_agent s0-5 rerun LIVE with --cooldown_opt_prior (array id in results/array_jobid_iter19)
+_p19 = os.path.join(ROOT, "results/array_jobid_iter19")
+if os.path.exists(_p19):
+    for s in range(6):
+        AGENT_JOB[("claude_agent", s)] = int(open(_p19).read().strip())
 for f in sorted(glob.glob(os.path.join(ROOT, "results/runs/*.json"))):
     d = json.load(open(f))
     # tuning seeds (>=100, arm tune_*) live under results/tuning/ and must never enter the scored manifest

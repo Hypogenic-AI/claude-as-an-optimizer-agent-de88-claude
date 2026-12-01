@@ -15,7 +15,7 @@ export CUDA_VISIBLE_DEVICES=""
 MODE=${MODE:-gate_and_attempt2}
 O=results/tuning/schedule_gate
 if [ "$MODE" = live ]; then
-  .venv/bin/python src/schedule_diff.py --mode live --out $O/live_iter16_schedule_diff.json || exit 1
+  .venv/bin/python src/schedule_diff.py --mode live --out $O/${LIVE_OUT:-live_iter16_schedule_diff.json} || exit 1
 else
   .venv/bin/python src/schedule_diff.py --mode attempt2 --src $O/attempt2_cf3bf83 --out $O/attempt2_schedule_diff.json || exit 1
   .venv/bin/python src/schedule_diff.py --mode gate --out $O/gate_b.json || exit 1

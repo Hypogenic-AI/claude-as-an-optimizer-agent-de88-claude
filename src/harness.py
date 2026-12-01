@@ -532,6 +532,45 @@ def apply_ops(rec, ops, tr, dry=False):
     return rec
 
 
+def save_train_state(tr, args):
+    """--save_state_at_frac (tuning only): everything needed to continue the main trajectory bit-for-bit in data order."""
+    os.makedirs(os.path.dirname(args.state_path), exist_ok=True)
+    st = dict(arch=tr.arch, seed=tr.seed, step=tr.step, tokens_total=tr.tokens_total, rec=dict(tr.rec), budget=BUDGET,
+              model={k: v.detach().to("cpu", copy=True) for k, v in tr.model.state_dict().items()}, opt=_cpu(tr.opt.state_dict()),
+              ema=None if tr.ema is None else [e.detach().to("cpu", copy=True) for e in tr.ema], ema_beta=tr.ema_beta,
+              ema_extra={b: (None if v is None else [e.detach().to("cpu", copy=True) for e in v]) for b, v in tr.ema_extra.items()},
+              ema_extra_betas=list(tr.ema_extra_betas), hist=list(tr.hist), evals=list(tr.evals), lr_ramps=list(tr.lr_ramps),
+              rng=dict(torch=torch.get_rng_state(), cuda=torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+                       numpy=np.random.get_state(), python=random.getstate()))
+    tmp = args.state_path + ".tmp"
+    torch.save(st, tmp)
+    os.replace(tmp, args.state_path)
+
+
+def load_train_state(tr, path, rec, args):
+    """--init_state (tuning only): resume a saved state. The new --recipe may differ ONLY in the decay part (shape / floor), and its
+    decay must not have started before the saved step, so every step up to the save point is the one the state was trained with."""
+    st = torch.load(path, map_location="cpu", weights_only=False)
+    assert st["arch"] == tr.arch and st["seed"] == tr.seed and st["budget"] == BUDGET, (st["arch"], st["seed"], st["budget"])
+    for k in ("peak_lr", "wd", "clip", "decay_start"):
+        assert abs(float(st["rec"][k]) - float(rec[k])) < 1e-12, f"--init_state: recipe {k} {rec[k]} != saved {st['rec'][k]}"
+    # the last trained step (index step-1) ran at progress (tokens_total - TOK_PER_STEP)/BUDGET; the decay must not have started there
+    last_p = (st["tokens_total"] - TOK_PER_STEP) / BUDGET
+    assert float(rec["decay_start"]) > last_p, f"decay_start {rec['decay_start']} <= progress {last_p} of the last saved step"
+    assert sorted(st["ema_extra_betas"]) == sorted(tr.ema_extra_betas), "--ema_extra_betas must match the saved state"
+    tr.model.load_state_dict({k: v.to(tr.device) for k, v in st["model"].items()})
+    tr.opt.load_state_dict(st["opt"])
+    dev = lambda L: None if L is None else [e.to(tr.device) for e in L]
+    tr.ema = dev(st["ema"]); tr.ema_extra = {b: dev(v) for b, v in st["ema_extra"].items()}
+    tr.step, tr.tokens_total = int(st["step"]), int(st["tokens_total"])
+    tr.hist, tr.evals, tr.lr_ramps = list(st["hist"]), list(st["evals"]), list(st["lr_ramps"])
+    torch.set_rng_state(st["rng"]["torch"]); np.random.set_state(st["rng"]["numpy"]); random.setstate(st["rng"]["python"])
+    if st["rng"]["cuda"] is not None and torch.cuda.is_available():
+        torch.cuda.set_rng_state_all(st["rng"]["cuda"])
+    tr.resumed_from = dict(step=tr.step, tokens_total=tr.tokens_total, rec=st["rec"])
+    print(f"[init_state] resumed {path} at step {tr.step} p={tr.p:.5f}; recipe {rec}", flush=True)
+
+
 STEP0_ALLOWED_OPS = ("set_lr",)
 
 
@@ -576,6 +615,25 @@ def run(args, controller):
     if getattr(args, "test_set_lr", None):
         assert controller is None and args.out_dir != "results", "--test_set_lr is a smoke hook: no controller, out_dir != results"
         hook = [float(x) for x in args.test_set_lr.split(":")]
+    # Iteration 18 (tuning only, default off): --save_state_at_frac F stops the run at the first step boundary with progress >= F and
+    # saves the full training state (weights, AdamW state, all EMAs, step = data index, tokens, hist, RNG); --init_state PATH resumes
+    # such a state under a (possibly different) --recipe, so cooldown branches share the identical pre-decay weights.
+    save_frac = getattr(args, "save_state_at_frac", None)
+    init_state = getattr(args, "init_state", None)
+    if save_frac is not None or init_state:
+        assert controller is None and args.out_dir != "results", "--save_state_at_frac/--init_state are tuning-only: no controller, out_dir != results"
+    if init_state:
+        load_train_state(tr, init_state, rec, args)
+    # Iteration 19 (tuning only, default off): --resume_ops JSON list = the ops an agent would issue at the decision that coincides
+    # with the saved state (the 60% decision); applied right after resume through the SAME apply_ops() used for agent decisions.
+    resume_ops = json.loads(args.resume_ops) if getattr(args, "resume_ops", None) else None
+    if resume_ops is not None:
+        assert init_state and controller is None and args.out_dir != "results", "--resume_ops is tuning-only: needs --init_state, out_dir != results"
+        rec_before = dict(tr.rec)
+        tr.rec = apply_ops(tr.rec, resume_ops, tr)
+        tr.resume_ops_applied = dict(ops=resume_ops, rec_before=rec_before, rec_after=dict(tr.rec), step=tr.step, progress=round(tr.p, 5),
+                                     opt_betas=[list(g["betas"]) for g in tr.opt.param_groups])
+        print(f"[resume_ops] step {tr.step} p={tr.p:.5f} ops={resume_ops} rec_after={tr.rec} betas={tr.opt.param_groups[0]['betas']}", flush=True)
     if tr.uw_fix:
         tr.set_uw_ref()
     t0 = time.time()
@@ -662,6 +720,10 @@ def run(args, controller):
         tr.train_step()
         tr.step += 1
         tr.update_ema()
+        if save_frac is not None and tr.p >= save_frac - 1e-9:
+            save_train_state(tr, args)
+            print(f"[save_state] step {tr.step} p={tr.p:.5f} -> {args.state_path}; stopping (tuning stable phase)", flush=True)
+            break
         if hook is not None and tr.p >= hook[0] - 1e-9:
             tr.rec = apply_ops(tr.rec, [dict(op="set_lr", peak_lr=hook[1])], tr)
             print(f"[test_set_lr] step {tr.step} p={tr.p:.4f} set_lr {hook[1]} ramps={tr.lr_ramps}", flush=True)
@@ -691,6 +753,8 @@ def run(args, controller):
                 evals=tr.evals)
     if controller is not None and getattr(controller, "prior_v3_logged", None):  # iteration 14: exact prior block shown to the agent
         summ["lr_prior_v3"] = dict(path=args.lr_prior_v3, text=controller._lr_prior_text())
+    if controller is not None and getattr(controller, "cooldown_opt_text", None):  # iteration 19: exact paragraph shown to the agent
+        summ["cooldown_opt_prior"] = dict(path=args.cooldown_opt_prior, text=controller.cooldown_opt_text)
     if step0:
         summ["step0_decision"] = True
     if getattr(args, "scripted_ops", None):
@@ -698,6 +762,20 @@ def run(args, controller):
     if tr.lr_ramp_steps > 0:
         summ["lr_ramp_steps"] = tr.lr_ramp_steps
         summ["lr_ramps"] = tr.lr_ramps
+    if save_frac is not None:  # flag-gated (tuning only)
+        summ["saved_state"] = dict(path=os.path.relpath(args.state_path, ROOT), at_frac=save_frac, step=tr.step, tokens_total=tr.tokens_total)
+    if init_state:  # flag-gated (tuning only): branch provenance + end-of-budget val of last weights and every EMA on vb_final
+        summ["init_state"] = dict(path=os.path.relpath(os.path.abspath(init_state), ROOT), resumed_step=tr.resumed_from["step"],
+                                  resumed_tokens_total=tr.resumed_from["tokens_total"], saved_recipe=tr.resumed_from["rec"])
+        be = dict(last=round(vlast, 5))
+        for b in tr.available_betas():
+            e = tr.ema_params(b)
+            be[f"ema_{b:g}"] = None if e is None else round(tr.eval_weights_on(tr.vb_final, params=e), 5)
+        summ["branch_eval_val_final_split"] = be
+    if getattr(tr, "resume_ops_applied", None) is not None:  # flag-gated (iteration 19, tuning only)
+        summ["resume_ops"] = tr.resume_ops_applied
+        summ["applied_wd_last_step"] = tr.opt.param_groups[0]["weight_decay"]
+        summ["applied_betas_last_step"] = list(tr.opt.param_groups[0]["betas"])
     if getattr(args, "test_set_lr", None) or getattr(args, "test_max_steps", None):
         summ["test_hook"] = dict(test_set_lr=args.test_set_lr, test_max_steps=args.test_max_steps)
     if getattr(args, "replay_decisions", None) and controller is not None:
@@ -749,6 +827,18 @@ def main():
                          "target) is applied and every other op is refused (default off = byte-identical behaviour)")
     ap.add_argument("--scripted_ops", default=None,
                     help="SMOKE/GATE ONLY (--controller scripted, out_dir != results): JSON {decision_index: [ops]}; other decisions continue")
+    ap.add_argument("--save_state_at_frac", type=float, default=None,
+                    help="TUNING ONLY (no controller, out_dir != results): save the full training state at the first step with progress "
+                         ">= F to <out_dir>/state/<name>_f<F>.pt and stop (default off)")
+    ap.add_argument("--init_state", default=None,
+                    help="TUNING ONLY (no controller, out_dir != results): resume a --save_state_at_frac state; --recipe may change only "
+                         "the decay shape / floor (default off)")
+    ap.add_argument("--cooldown_opt_prior", default=None,
+                    help="path to results/tuning/prior_table_v5.json: adds the COOLDOWN OPTIMIZER EVIDENCE paragraph (paired cooldown "
+                         "optimizer-op branches on tuning seeds) to every prompt (agent only; default off = prompt byte-identical)")
+    ap.add_argument("--resume_ops", default=None,
+                    help="TUNING ONLY (with --init_state, no controller, out_dir != results): JSON list of agent ops (e.g. "
+                         "'[{\"op\":\"set_wd\",\"wd\":0.2}]') applied via apply_ops right after resume (default off)")
     ap.add_argument("--budget_steps", type=int, default=None)
     ap.add_argument("--out_dir", default="results")
     a = ap.parse_args()
@@ -760,6 +850,8 @@ def main():
     a.ckpt = os.path.join(ROOT, "results/ckpt" if a.out_dir == "results" else os.path.join(a.out_dir, "ckpt"), name + ".pt")
     a.decision_log = os.path.join(ROOT, "results/decisions" if a.out_dir == "results" else os.path.join(a.out_dir, "decisions"), name + ".jsonl")
     a.summary = os.path.join(ROOT, a.out_dir, "runs", name + ".json")
+    if a.save_state_at_frac is not None:
+        a.state_path = os.path.join(ROOT, a.out_dir, "state", f"{name}_f{a.save_state_at_frac:g}.pt")
     os.makedirs(os.path.dirname(a.decision_log), exist_ok=True); os.makedirs(os.path.dirname(a.summary), exist_ok=True)
     if os.path.exists(a.decision_log):
         os.remove(a.decision_log)

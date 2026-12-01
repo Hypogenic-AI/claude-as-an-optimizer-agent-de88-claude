@@ -38,14 +38,14 @@
   },
   "claude_agent": {
    "n": 6,
-   "mean": 3.859458333333334,
+   "mean": 3.81325,
    "per_seed": {
-    "0": 3.84805,
-    "1": 3.88452,
-    "2": 3.84748,
-    "3": 3.85731,
-    "4": 3.8434,
-    "5": 3.87599
+    "0": 3.83218,
+    "1": 3.83532,
+    "2": 3.79604,
+    "3": 3.79832,
+    "4": 3.81234,
+    "5": 3.8053
    }
   },
   "claude_c05": {
@@ -92,19 +92,19 @@
     4,
     5
    ],
-   "gain_mean": 0.01085833333333334,
+   "gain_mean": 0.057066666666666745,
    "ci95": [
-    -0.007748327377938355,
-    0.029464994044605036
+    0.03825721779982351,
+    0.07587611553350998
    ],
-   "p_ttest": 0.19387365691274872,
+   "p_ttest": 0.000555267262525101,
    "per_seed": [
-    0.020449999999999857,
-    -0.015850000000000364,
-    0.019519999999999982,
-    0.016550000000000065,
-    0.030340000000000256,
-    -0.005859999999999754
+    0.03631999999999991,
+    0.03334999999999999,
+    0.07095999999999991,
+    0.07554000000000016,
+    0.06140000000000034,
+    0.06483000000000017
    ]
   },
   "adamw_wsd_lr1.5e-3": {
@@ -116,19 +116,19 @@
     4,
     5
    ],
-   "gain_mean": 0.024311666666666582,
+   "gain_mean": 0.07051999999999999,
    "ci95": [
-    0.00343334527679498,
-    0.045189988056538184
+    0.04988529630274571,
+    0.09115470369725426
    ],
-   "p_ttest": 0.030331887201270735,
+   "p_ttest": 0.00031702894265990685,
    "per_seed": [
-    0.03127999999999975,
-    -0.0013500000000004064,
-    0.04194999999999993,
-    0.02976000000000001,
-    0.04357999999999995,
-    0.0006500000000002615
+    0.0471499999999998,
+    0.04784999999999995,
+    0.09338999999999986,
+    0.0887500000000001,
+    0.07464000000000004,
+    0.07134000000000018
    ]
   },
   "adamw_wsd_lr2.0e-3": {
@@ -140,19 +140,19 @@
     4,
     5
    ],
-   "gain_mean": -0.0014483333333334218,
+   "gain_mean": 0.04475999999999999,
    "ci95": [
-    -0.02210204302694923,
-    0.019205376360282383
+    0.029224930895353836,
+    0.06029506910464614
    ],
-   "p_ttest": 0.8640259224629488,
+   "p_ttest": 0.0007062668656932168,
    "per_seed": [
-    0.0027999999999996916,
-    0.00011999999999989797,
-    -0.00270999999999999,
-    -0.003830000000000222,
-    0.028340000000000032,
-    -0.03340999999999994
+    0.018669999999999742,
+    0.04932000000000025,
+    0.04872999999999994,
+    0.055159999999999876,
+    0.05940000000000012,
+    0.03727999999999998
    ]
   },
   "frozen": {
@@ -164,19 +164,19 @@
     4,
     5
    ],
-   "gain_mean": 0.05051333333333319,
+   "gain_mean": 0.0967216666666666,
    "ci95": [
-    0.029636003388586418,
-    0.07139066327807995
+    0.07600147543191019,
+    0.117441857901423
    ],
-   "p_ttest": 0.0015708914932858198,
+   "p_ttest": 7.091062209205266e-05,
    "per_seed": [
-    0.060339999999999616,
-    0.01837999999999962,
-    0.06153999999999993,
-    0.05400999999999989,
-    0.07291999999999987,
-    0.0358900000000002
+    0.07620999999999967,
+    0.06757999999999997,
+    0.11297999999999986,
+    0.11299999999999999,
+    0.10397999999999996,
+    0.10658000000000012
    ]
   }
  },
@@ -193,9 +193,9 @@
    "adamw_wsd_lr2.0e-3": 3.85801
   },
   "agent_gain_vs_each_static": {
-   "adamw_wsd_lr1.0e-3": 0.01085833333333334,
-   "adamw_wsd_lr1.5e-3": 0.024311666666666582,
-   "adamw_wsd_lr2.0e-3": -0.0014483333333334218
+   "adamw_wsd_lr1.0e-3": 0.057066666666666745,
+   "adamw_wsd_lr1.5e-3": 0.07051999999999999,
+   "adamw_wsd_lr2.0e-3": 0.04475999999999999
   },
   "agent_gain_vs_best_static_val": {
    "seeds": [
@@ -206,19 +206,19 @@
     4,
     5
    ],
-   "gain_mean": -0.0014483333333334218,
+   "gain_mean": 0.04475999999999999,
    "ci95": [
-    -0.02210204302694923,
-    0.019205376360282383
+    0.029224930895353836,
+    0.06029506910464614
    ],
-   "p_ttest": 0.8640259224629488,
+   "p_ttest": 0.0007062668656932168,
    "per_seed": [
-    0.0027999999999996916,
-    0.00011999999999989797,
-    -0.00270999999999999,
-    -0.003830000000000222,
-    0.028340000000000032,
-    -0.03340999999999994
+    0.018669999999999742,
+    0.04932000000000025,
+    0.04872999999999994,
+    0.055159999999999876,
+    0.05940000000000012,
+    0.03727999999999998
    ]
   },
   "note": "validation split only; the scorer selects the best static arm on held-out test (authoritative)"
@@ -226,7 +226,7 @@
  "decisions": {
   "claude_agent_s0": {
    "n": 11,
-   "nondefault": 3,
+   "nondefault": 5,
    "actions": [
     "set_lr",
     "start_decay",
@@ -234,8 +234,8 @@
     "continue",
     "continue",
     "continue",
-    "continue",
-    "continue",
+    "set_beta2",
+    "set_batch",
     "continue",
     "continue",
     "set_final_weights"
@@ -245,13 +245,13 @@
     "avg_eval": 1
    },
    "decisions_with_any_tool": 1,
-   "agent_tokens": 322809,
-   "agent_wall_s": 73.1,
+   "agent_tokens": 343711,
+   "agent_wall_s": 89.8,
    "budget_ratio": 1.0
   },
   "claude_agent_s1": {
    "n": 11,
-   "nondefault": 3,
+   "nondefault": 5,
    "actions": [
     "set_lr",
     "start_decay",
@@ -259,8 +259,8 @@
     "continue",
     "continue",
     "continue",
-    "continue",
-    "continue",
+    "set_beta2",
+    "set_batch",
     "continue",
     "continue",
     "set_final_weights"
@@ -270,13 +270,13 @@
     "avg_eval": 1
    },
    "decisions_with_any_tool": 1,
-   "agent_tokens": 328665,
-   "agent_wall_s": 71.6,
+   "agent_tokens": 342933,
+   "agent_wall_s": 88.1,
    "budget_ratio": 1.0
   },
   "claude_agent_s2": {
    "n": 11,
-   "nondefault": 3,
+   "nondefault": 4,
    "actions": [
     "set_lr",
     "start_decay",
@@ -284,7 +284,7 @@
     "continue",
     "continue",
     "continue",
-    "continue",
+    "set_beta2",
     "continue",
     "continue",
     "continue",
@@ -295,13 +295,13 @@
     "avg_eval": 1
    },
    "decisions_with_any_tool": 1,
-   "agent_tokens": 325012,
-   "agent_wall_s": 73.5,
+   "agent_tokens": 342887,
+   "agent_wall_s": 81.1,
    "budget_ratio": 1.0
   },
   "claude_agent_s3": {
    "n": 11,
-   "nondefault": 3,
+   "nondefault": 4,
    "actions": [
     "set_lr",
     "start_decay",
@@ -309,7 +309,7 @@
     "continue",
     "continue",
     "continue",
-    "continue",
+    "compound",
     "continue",
     "continue",
     "continue",
@@ -320,13 +320,13 @@
     "avg_eval": 1
    },
    "decisions_with_any_tool": 1,
-   "agent_tokens": 332101,
-   "agent_wall_s": 78.7,
+   "agent_tokens": 337265,
+   "agent_wall_s": 77.0,
    "budget_ratio": 1.0
   },
   "claude_agent_s4": {
    "n": 11,
-   "nondefault": 3,
+   "nondefault": 4,
    "actions": [
     "set_lr",
     "start_decay",
@@ -334,7 +334,7 @@
     "continue",
     "continue",
     "continue",
-    "continue",
+    "set_beta2",
     "continue",
     "continue",
     "continue",
@@ -345,13 +345,13 @@
     "avg_eval": 1
    },
    "decisions_with_any_tool": 1,
-   "agent_tokens": 327485,
-   "agent_wall_s": 69.8,
+   "agent_tokens": 336169,
+   "agent_wall_s": 73.4,
    "budget_ratio": 1.0
   },
   "claude_agent_s5": {
    "n": 11,
-   "nondefault": 3,
+   "nondefault": 4,
    "actions": [
     "set_lr",
     "start_decay",
@@ -359,7 +359,7 @@
     "continue",
     "continue",
     "continue",
-    "continue",
+    "compound",
     "continue",
     "continue",
     "continue",
@@ -370,8 +370,8 @@
     "avg_eval": 1
    },
    "decisions_with_any_tool": 1,
-   "agent_tokens": 326156,
-   "agent_wall_s": 69.9,
+   "agent_tokens": 335823,
+   "agent_wall_s": 77.0,
    "budget_ratio": 1.0
   },
   "claude_c05_s0": {

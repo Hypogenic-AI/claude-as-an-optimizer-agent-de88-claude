@@ -70,17 +70,27 @@ def md5list(p):
     return {l.split()[1]: l.split()[0] for l in open(os.path.join(ROOT, p)) if l.strip()}
 
 
-if os.path.exists(os.path.join(ROOT, "results/md5/iter16_after.md5")):
-    before, after = md5list("results/md5/iter16_before.md5"), md5list("results/md5/iter16_after.md5")
+# Iteration 19: the "iter16_*" checks below always refer to the CURRENT generation of agent checkpoints. When the iteration-19 rerun
+# lists exist (results/md5/iter19_{before,after}.md5), they are used, and the iteration-17 agent weights (archive_iter17_agent) join the
+# archived set; otherwise the iteration-16/17 lists are used (output identical to before).
+GEN = "iter19" if os.path.exists(os.path.join(ROOT, "results/md5/iter19_after.md5")) else "iter16"
+if os.path.exists(os.path.join(ROOT, f"results/md5/{GEN}_after.md5")):
+    before, after = md5list(f"results/md5/{GEN}_before.md5"), md5list(f"results/md5/{GEN}_after.md5")
+    if GEN == "iter19":  # the iteration-19 lists also hold final_runs.json / analysis.json / tuning ckpts; compare scored ckpts only
+        before = {k: v for k, v in before.items() if k.startswith("results/ckpt/")}
+        after = {k: v for k, v in after.items() if k.startswith("results/ckpt/")}
     archived = {md5(os.path.relpath(p, ROOT)) for d in ("archive_iter14_opus_prior_v1", "archive_iter12_opus_oldprior",
                                                          "archive_iter13_opus_priorv2", "archive_iter8_replay_sonnet",
                                                          "archive_seeds345_sonnet_live", "archive_iter17_pre")
+                + (("archive_iter17_agent",) if GEN == "iter19" else ())
                 for p in glob.glob(os.path.join(ROOT, "results", d, "ckpt", "*.pt"))}
     archived |= {md5(os.path.relpath(p, ROOT)) for p in glob.glob(os.path.join(ROOT, "results/archive_iter16_pre/ckpt_attempt2_cf3bf83/*.pt"))}
     archived |= set(md5list("results/md5/iter15_new.md5").values())  # rejected attempt 2 (cf3bf83) weights
     archived |= set(md5list("results/md5/iter14_attempt1_new.md5").values())  # rejected 8aed123 weights (on disk at iteration start)
     new_agent = {k: v for k, v in after.items() if os.path.basename(k).startswith("claude_agent_")}
     it = out["iter16"] = dict(agent_ckpt_md5=new_agent, n_archived_ckpts_compared=len(archived))
+    if GEN == "iter19":
+        it["generation"] = "iter19 (live rerun with --cooldown_opt_prior); check names keep the iter16_ prefix"
     out["checks"]["iter16_agent_ckpts_new_not_archived"] = (len(new_agent) == 6 and len(set(new_agent.values())) == 6
                                                            and not (set(new_agent.values()) & archived)
                                                            and not (set(new_agent.values()) & set(before.values())))
@@ -144,7 +154,7 @@ if os.path.exists(os.path.join(ROOT, "results/md5/iter16_after.md5")):
                                                             for s in range(6))
     out["checks"]["iter16_no_ramp_at_step0"] = all(not any(r["start_step"] == 0 for r in (R[s].get("lr_ramps") or [])) for s in range(6))
     it["op_refused_total"] = sum(len(D[s][0].get("op_refused") or []) for s in range(6))
-    sd = os.path.join(ROOT, "results/tuning/schedule_gate/live_iter16_schedule_diff.json")
+    sd = os.path.join(ROOT, f"results/tuning/schedule_gate/live_{GEN}_schedule_diff.json")
     if os.path.exists(sd):  # computed in Slurm by src/schedule_diff.py --mode live
         X = json.load(open(sd))
         it["realised_schedule_vs_static2e-3"] = {s: dict(lr=v["diff_vs_static_2e3"]["lr"], wd=v["diff_vs_static_2e3"]["wd"]["n_steps_differ"],
@@ -175,6 +185,40 @@ if os.path.exists(os.path.join(ROOT, "results/md5/iter16_after.md5")):
                                                           diff=round(tl(R[s]["hist"], k) - tl(sh, k), 4)) for k in (400, 600, 1000)}
     it["later_decisions"] = {s: [dict(progress=e["progress"], action=e["action"], ops=e.get("action_args", {}).get("ops", []))
                                  for e in D[s][1:] if e["action"] != "continue"] for s in range(6)}
+# ---- Iteration 19: rerun with --cooldown_opt_prior (paired cooldown-optimizer evidence from tuning seeds) ----
+if GEN == "iter19":
+    R = {s: J(f"results/runs/claude_agent_gpt2_small_s{s}.json") for s in range(6)}
+    D = {s: L(f"results/decisions/claude_agent_gpt2_small_s{s}.jsonl") for s in range(6)}
+    i19 = out["iter19"] = {}
+    texts = sorted({r["cooldown_opt_prior"]["text"] for r in R.values() if "cooldown_opt_prior" in r})
+    i19["cooldown_opt_prior_text"] = texts
+    out["checks"]["iter19_cooldown_opt_prior_on_all_seeds_identical"] = (
+        len(texts) == 1 and all(r.get("cooldown_opt_prior", {}).get("path") == "results/tuning/prior_table_v5.json" for r in R.values())
+        and texts[0].startswith("COOLDOWN OPTIMIZER EVIDENCE (tuning seeds 100-103, not from this run)"))
+    out["checks"]["iter19_prior_v3_unchanged"] = all(r.get("lr_prior_v3", {}).get("path") == "results/tuning/prior_table.json" for r in R.values())
+    out["checks"]["iter19_budget_exact"] = all(r["tokens_processed_total"] == 300023808 for r in R.values())
+    i19["beta2_ops"] = {s: [dict(progress=e["progress"], decision=e["decision_index"], ops=[o for o in e.get("action_args", {}).get("ops", [])
+                                                                                          if o.get("op") in ("set_beta2", "set_params", "set_batch", "set_wd")])
+                            for e in D[s] if any(o.get("op") in ("set_beta2", "set_params", "set_batch", "set_wd")
+                                                 for o in e.get("action_args", {}).get("ops", []))] for s in range(6)}
+    i19["final_recipe"] = {s: R[s]["final_recipe"] for s in range(6)}
+    i19["final_mode"] = {s: R[s]["final_mode"] for s in range(6)}
+    i19["final_candidates_val_final_split"] = {s: R[s].get("final_candidates_val_final_split") for s in range(6)}
+    i19["n_nondefault"] = sum(e["action"] != "continue" for v in D.values() for e in v)
+    i19["decisions"] = {s: [dict(progress=e["progress"], action=e["action"], ops=e.get("action_args", {}).get("ops", []))
+                            for e in D[s] if e["action"] != "continue"] for s in range(6)}
+    ag19 = {s: R[s]["val_loss"] for s in range(6)}
+    i19["val_agent_mean"] = round(float(np.mean(list(ag19.values()))), 5)
+    i19["val_paired_vs_static"] = {}
+    for lr in ("1.0e-3", "1.5e-3", "2.0e-3"):
+        stl = {s: J(f"results/runs/adamw_wsd_lr{lr}_gpt2_small_s{s}.json")["val_loss"] for s in range(6)}
+        i19["val_paired_vs_static"][lr] = dict(static_mean=round(float(np.mean(list(stl.values()))), 5), **paired(ag19, stl))
+    i19["val_paired_vs_frozen"] = paired(ag19, fz)
+    prev17 = {s: J(f"results/archive_iter17_agent/runs/claude_agent_gpt2_small_s{s}.json")["val_loss"] for s in range(6)}
+    i19["val_vs_parent_agent_iter17"] = dict(parent_mean=round(float(np.mean(list(prev17.values()))), 5), **paired(ag19, prev17))
+    a17 = md5list("results/archive_iter17_agent/md5.txt")
+    out["checks"]["iter19_iter17_archive_intact"] = all(md5(os.path.join("results/archive_iter17_agent", k)) == v for k, v in a17.items()) \
+        and len(a17) == 24
 json.dump(out, open(os.path.join(ROOT, "results/opus_live_report.json"), "w"), indent=1)
 assert all(out["checks"].values()), out["checks"]
 print(json.dumps(out, indent=1))

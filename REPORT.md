@@ -6,7 +6,116 @@
 > design and protocol, and reports behaviour from the decision logs. The only loss numbers here are **validation-split**
 > statistics the harness logged (`results/analysis.json`); held-out test results come only from the scorer and are authoritative.
 
-## Iteration 17: step-0 peak-LR decision, live Opus, 6/6 seeds harvested (array 2346163; current scored state)
+## Iteration 19: paired cooldown-optimizer evidence → GO → live Opus rerun (Stage A 2348712, Stage B 2348837, agent array 2348889; current scored state)
+
+**Change vs the parent b9837cf (information only).**
+- The model, action space, tools, cadence, budget, `--lr_prior_v3` (with its OBJECTIVE sentence) and `--lr_ramp_steps 300`
+  are all unchanged.
+- One new flag-gated prompt paragraph, `--cooldown_opt_prior results/tuning/prior_table_v5.json`: "COOLDOWN OPTIMIZER
+  EVIDENCE (tuning seeds 100–103, not from this run)".
+  - It lists **every** screened candidate (C0, the losers C1/C2/C4, and C3) with per-seed paired gains, mean, sd and n.
+  - It recommends no action.
+  - With the flag off, the prompt is byte-identical to b9837cf: 768 prompts checked, `artifacts/prompt_diff_iter19/`.
+    With it on, the only change is that one added paragraph.
+  - The text shown to the agent is logged in each run JSON (`cooldown_opt_prior`).
+- **Honest attribution.** The gain below comes from evidence about a **cooldown optimizer hyperparameter (AdamW β2 0.95 →
+  0.99 at 60%)**. A static recipe could adopt it too, for example static 2e-3 with β2 0.99 in the cooldown. That arm was not
+  run, so the gain is over the static recipes *as swept* (peak LR only; β2 fixed at 0.95). The agent's contribution was to
+  read the paired evidence, apply it at the right point, and add an untested batch change on 4/6 seeds. It did not discover
+  the lever. The evidence came from a screen the comment handler designed on tuning seeds.
+
+### Paired cooldown-optimizer screen (tuning seeds 100–103 only; `results/tuning/prior_table_v5.json`)
+**Method.**
+- Every branch resumes the **identical** 60% state of its tuning seed (static peak 2e-3, wd 0.1, AdamW β2 0.95, clip 1.0,
+  32 seqs/step, step 5494; saved in iteration 18).
+- Every branch keeps the static linear decay 2e-3 → 0 over the last 40%.
+- The only difference between branches is the op list applied at the resume point. It goes through the same `apply_ops()`
+  the agent's decisions use (new tuning-only flag `--resume_ops`).
+- C0 is the iteration-18 `cd_linear` branch of the same seed (no op).
+- gain = C0 − candidate on the validation split (positive = lower loss).
+- **Gate (pre-declared in planning.md before any result):** GO iff mean EMA-0.99 gain ≥ +0.002 and the gain is positive on
+  4/4 seeds.
+
+| candidate (op at 60%) | seeds | gain, last weights (mean ± sd) | gain, EMA 0.98 | gain, EMA 0.99 (gate) | gain, EMA 0.995 | gate |
+|---|---|---|---|---|---|---|
+| C0 no op (reference) | 100–103 | 0 | 0 | 0 | 0 | – |
+| C1 `set_wd` 0.2 | 100, 101 | −0.0044 (−0.0049, −0.0039) | −0.0041 | −0.0038 (−0.0041, −0.0036) | −0.0080 | fail (screened out) |
+| C2 `set_wd` 0 | 100, 101 | +0.0012 (+0.0008, +0.0016) | +0.0009 | +0.0007 (+0.0004, +0.0010) | +0.0039 | fail (screened out) |
+| **C3 `set_beta2` 0.99** | 100–103 | **+0.0544 ± 0.0007** (+0.0535, +0.0543, +0.0551, +0.0546) | +0.0526 ± 0.0004 | **+0.0498 ± 0.0003** (+0.0493, +0.0499, +0.0499, +0.0499) | +0.0498 ± 0.0008 | **PASS (4/4)** |
+| C4 `set_batch` ×2 (64 seqs, 1831 steps left) | 100, 101 | +0.0360 (+0.0362, +0.0357) | +0.0342 | +0.0256 (+0.0260, +0.0252) | −0.0021 | fail (not run on 102/103; 0.024 behind C3) |
+
+- **Nondeterminism check.** A same-job rerun of C0 on s100 (`co_c0_none`) differs from the iteration-18 C0 by −0.0003
+  (last weights), −0.0002 (EMA 0.99) and −0.0006 (EMA 0.995). The C3 effect is about 100× this noise floor.
+- **C3 final val, last weights.** 3.8301 / 3.8234 / 3.8004 / 3.8326 on s100–103. The C0 values are 3.8836 / 3.8777 / 3.8555 / 3.8872.
+  - For comparison, the earlier full-run static 2e-3 tuning runs ended at 3.875 / 3.841 / 3.843 / 3.891. Their "good mode" was
+    about 3.84, so C3 is better than either mode.
+- **Interpretation (hypothesis, not tested here).** At peak LR 2e-3 with β2 = 0.95, the second-moment estimate is noisy.
+  A slower β2 = 0.99 for the cooldown (and, less so, a larger cooldown batch) reduces update noise while the LR anneals.
+  The run-to-run "bimodality" of static 2e-3 (T33/T48/T50) was measured under β2 = 0.95; this screen does not test whether
+  it persists under β2 = 0.99.
+- **Larger EMA horizons get worse with a larger batch.** With C4, the EMA 0.995 is worse than C0. Doubling the batch
+  halves the number of EMA updates, so a fixed-β EMA effectively averages over twice as many tokens.
+- **Procedure note.** Stage B (C3 on s102/s103, array 2348837) was submitted while the s101 Stage-A branches were still
+  running, because C3 led by +0.049 on s100 and capacity was scarce. The pre-declared rule (best Stage-A candidate plus any
+  runner-up within 0.001) selected C3 alone once Stage A finished, so no other Stage-B branch was due.
+
+### Live rerun (claude-opus-5-5, s0–5, 66 live decisions, no replay; array 2348889, 6/6 COMPLETED first try, no resubmit)
+| seed | GPU | step 0 | 10% | 60% | 70% | end | val (last weights, chosen) | static 2e-3 val | agent − static (gain) | iter-17 agent val |
+|---|---|---|---|---|---|---|---|---|---|---|
+| s0 | H200 | `set_lr` 2e-3 | `start_decay` 0.6/linear/0 | `set_beta2` 0.99 | `set_batch` ×2 | last | 3.83218 | 3.85085 | +0.0187 | 3.84805 |
+| s1 | H200 | same | same | `set_beta2` 0.99 | `set_batch` ×2 | last | 3.83532 | 3.88464 | +0.0493 | 3.88452 |
+| s2 | A100 | same | same | `set_beta2` 0.99 | – | last | 3.79604 | 3.84477 | +0.0487 | 3.84748 |
+| s3 | A100 | same | same | `set_beta2` 0.99 + `set_batch` ×2 | – | last | 3.79832 | 3.85348 | +0.0552 | 3.85731 |
+| s4 | A100 | same | same | `set_beta2` 0.99 | – | last | 3.81234 | 3.87174 | +0.0594 | 3.84340 |
+| s5 | A100 | same | same | `set_beta2` 0.99 + `set_batch` ×2 | – | last | 3.80530 | 3.84258 | +0.0373 | 3.87599 |
+
+- **Validation outcome** (`results/analysis.json`, `results/opus_live_report.json`; held-out test numbers come only from the
+  scorer, which is authoritative):
+  - Agent mean 3.81325.
+  - vs the best static arm (2e-3, 3.85801): **+0.0448 [0.029, 0.060], 6/6 seeds, p = 0.0007**.
+  - vs static 1.0e-3: +0.0571. vs static 1.5e-3: +0.0705. vs frozen: +0.0967 [0.076, 0.117].
+  - vs the iteration-17 agent: +0.0462 [0.026, 0.067].
+  - Non-default decisions: 26/66 (0.39; iteration 17: 18/66). Tokens: 300,023,808 on every seed (budget ratio 1.0).
+- **What the agent did with the evidence.**
+  - 6/6 seeds applied `set_beta2` 0.99 at the 60% decision, which is exactly where the evidence was measured. Several
+    rationales say so explicitly; at 10%, s0 wrote "the tuning evidence … comes from applying them at the 60% point".
+  - 4/6 also applied `set_batch` ×2: s0 and s1 one decision later at 70% ("so its effect can be told apart"), s3 and s5
+    together with β2 at 60%. The **β2 + batch combination was never screened**; it was the agent's own extrapolation.
+  - No probes were used. 6/6 kept **last weights** at the end, where last weights were the best of the free evaluations on
+    every seed (with β2 0.99, last weights beat every EMA).
+  - Per recipe: β2-only seeds (s2, s4) gained +0.049 / +0.059; β2 + batch seeds (s0, s1, s3, s5) gained +0.019 / +0.049 /
+    +0.055 / +0.037. n is too small to attribute anything to the batch change.
+- **Realised schedule** (`src/schedule_diff.py --mode live`, job 2349053; `results/tuning/schedule_gate/live_iter19_schedule_diff.json`):
+  - The reconstruction equals each run's logged LR exactly.
+  - s2 and s4 are identical to static 2e-3 in LR, wd, clip and step count. They differ only in β2 = 0.99 on all 3662
+    cooldown steps.
+  - s0/s1 (batch ×2 from 70%) and s3/s5 (from 60%) take 7783 and 7325 optimizer steps for the same 300,023,808 tokens.
+    The LR is a function of token progress, so their per-token LR schedule equals static. The step-indexed diff shows LR
+    differences only because the steps are fewer.
+- **Integrity.**
+  - Before the rerun, the iteration-17 agent checkpoints matched `results/md5/iter17_new.md5` (6/6). They were archived with
+    their decisions, runs and raw calls to `results/archive_iter17_agent/` (24 files, `md5.txt`).
+  - All 33 non-agent scored checkpoints and all 41 tuning checkpoints (including the 11 from this screen) are md5-identical
+    before and after the agent rerun
+    (`results/md5/iter19_nonagent_{before,after}.md5`).
+  - The new agent checkpoints (`results/md5/iter19_new.md5`) match no earlier checkpoint.
+  - `opus_live_report.py`: 24/24 checks pass, including the new `iter19_*` checks: the prior text is identical across seeds,
+    `--lr_prior_v3` is unchanged, the budget is exact, and the iteration-17 archive is intact.
+- **Caveats.**
+  1. The β2 lever is a property of the training recipe, not of agentic control. A static recipe with β2 0.99 in the cooldown
+     (or throughout) would probably capture most of this gain. That static arm was not run, because the proposal fixed the
+     static sweep. Its absence should be read as a limit on the claim "agent > best static recipe".
+  2. All loss numbers here are validation-split numbers. The held-out test result from the scorer is authoritative.
+  3. The screen used 4 tuning seeds and one starting state per seed. The paired sd is tiny (0.0003), but all seeds share the
+     same recipe up to 60%.
+- **Slurm jobs.**
+  - Smoke 2348711: `--resume_ops` C1 100 steps plus C4 50 steps; every check passed (`results/tuning/smoke_resume_ops/smoke_resume_ops_check.json`).
+  - Stage A 2348712 (9 tasks), Stage B 2348837 (2), agent array 2348889 (6). All COMPLETED; the protected-QOS slot was
+    chained by `scripts/iter19_babysit_loop.sh`.
+  - Schedule diff: 2349051 FAILED (IndexError on the shorter step count; fixed) and was rerun as 2349053 (COMPLETED). This was
+    a CPU analysis job, not an agent resubmit.
+
+## Iteration 17: step-0 peak-LR decision, live Opus, 6/6 seeds harvested (array 2346163; superseded as the scored agent arm by iteration 19, archived in results/archive_iter17_agent/)
 
 **Change vs the parent b60a221 (agent design, carried over from attempts 3/4 without modification).**
 - The first decision is offered at step 0, before the first optimizer step (`--step0_decision`). It replaces the 3% point
@@ -445,6 +554,14 @@ to choose anything.
 > artifacts are kept in `results/archive_prev_agent/`. See Sections 4 and 5.1–5.2.
 
 ## 1. Executive summary
+> **Current state (iteration 19; supersedes the historical summary below).** Live `claude-opus-5-5` at all 66 decisions,
+> with paired cooldown-optimizer evidence from tuning seeds (`--cooldown_opt_prior`). 6/6 seeds raised AdamW β2 to 0.99 at
+> 60%, and 4/6 also doubled the batch.
+> - Validation, agent vs the best static arm (2e-3): +0.0448 [0.029, 0.060], 6/6 seeds. vs frozen: +0.097.
+> - The lever (β2 in the cooldown) is a recipe property that a static recipe could also adopt; that static arm was not run.
+> - The held-out test result from the scorer is authoritative.
+> - Details are in the Iteration 19 section at the top of this file.
+
 **Question.** At an identical, fully accounted budget of 300M training tokens, can Claude (Claude Code CLI, `claude -p`) steer
 GPT-2-small (124M) pretraining online and reach a lower held-out loss than (a) the same harness frozen on a transferred recipe,
 and (b) a strong static recipe chosen for this budget?

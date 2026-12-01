@@ -135,6 +135,10 @@ class Claude:
         if self.lr_prior_v3:
             assert self.lr_prior_on, "--lr_prior_v3 replaces paragraph (b) of --lr_prior; pass --lr_prior too"
             self.prior_v3_logged = self._lr_prior_v3_b_text()
+        # Iteration 19: --cooldown_opt_prior <prior_table_v5.json> adds one COOLDOWN OPTIMIZER EVIDENCE paragraph (paired branches
+        # from identical 60% states on tuning seeds 100-103; every screened candidate incl. C0 and losers). None = prompt byte-identical.
+        self.cooldown_opt_prior = getattr(args, "cooldown_opt_prior", None)
+        self.cooldown_opt_text = self._cooldown_opt_text() if self.cooldown_opt_prior else None
         # Iteration 15: --lr_ramp_steps N > 0 (harness ramps LR increases over N steps); only the paragraph-(c) mechanics sentence
         # changes. 0 = off (prompt byte-identical).
         self.lr_ramp_steps = int(getattr(args, "lr_ramp_steps", 0) or 0)
@@ -217,6 +221,29 @@ class Claude:
             "penalty for variance itself. Choose what minimises expected final loss.\n"
             "FIELD NOTE (from these tuning runs): In these runs mid-run training loss was lower at lower peak LR; the higher-LR runs "
             "gained only during the decay. Mid-run loss-curve comparisons between peak LRs are therefore biased toward lower LR.\n")
+
+    def _cooldown_opt_text(self):
+        """Iteration 19: neutral evidence paragraph built from results/tuning/prior_table_v5.json (`cooldown_opt_paired`, written by
+        src/make_prior_table.py from tuning seeds >= 100 only). Lists every screened candidate (and the C0 reference) with per-seed
+        gains, mean, sd and n for the last weights and the beta-0.99 EMA. No action is recommended."""
+        p = self.cooldown_opt_prior if os.path.isabs(self.cooldown_opt_prior) else os.path.join(ROOT, self.cooldown_opt_prior)
+        co = json.load(open(p))["cooldown_opt_paired"]
+        assert all(int(s) >= 100 for s in co["c0"]) and all(int(b["seed"]) >= 100 for b in co["branches"]), "tuning seeds only"
+        rows = [dict(candidate="C0", ops_at_60pct=[], gain_vs_C0="0 by definition (reference)", n=len(co["c0"]))]
+        for r in co["paired"]:
+            rows.append(dict(candidate=r["label"].split(" ")[0], ops_at_60pct=r["ops"], n=r["n"], seeds=r["seeds"],
+                             gain_last_weights=dict(per_seed=r["last"]["per_seed_gain"], mean=r["last"]["mean_gain"], sd=r["last"]["sd_gain"]),
+                             gain_ema_0_99=dict(per_seed=r["ema_0.99"]["per_seed_gain"], mean=r["ema_0.99"]["mean_gain"], sd=r["ema_0.99"]["sd_gain"])))
+        seeds = sorted(int(s) for s in co["c0"])
+        return (
+            f"COOLDOWN OPTIMIZER EVIDENCE (tuning seeds {seeds[0]}-{seeds[-1]}, not from this run): on separate tuning seeds, a static "
+            "run (peak LR 2e-3 after the 200-step warmup, wd 0.1, AdamW beta2 0.95, clip 1.0, 32 seqs x 1024 tokens per step) was "
+            "trained to 60% of the budget and its full state (weights, optimizer state, EMAs) saved. Every branch below resumed that "
+            "identical state, used the same linear decay of the LR from 2e-3 to 0 over the last 40% of the budget, and differed only "
+            "in the op(s) applied at the 60% point; these ops are ordinary actions available at a decision point. gain = final "
+            "validation loss of the no-op branch C0 minus that of the candidate on the same seed (positive = lower loss than C0), for "
+            "the last weights and for the EMA with beta 0.99; per-seed values, mean, sample sd and n (fewer seeds = screened out "
+            "after the first two seeds):\n" + json.dumps(rows) + "\n")
 
     def _lr_prior_text(self):
         import glob
@@ -347,6 +374,8 @@ class Claude:
             parts.append(self._probe_availability_text())
         if self.lr_prior_on:
             parts.append(self._lr_prior_text())
+        if self.cooldown_opt_text:  # iteration 19, flag-gated
+            parts.append(self.cooldown_opt_text)
         if self.pilot is not None:
             parts.append("PILOT TABLE (prior evidence, NOT from this run): complete short runs at 25% of this budget (100 steps, different seed), "
                          "warmup 20, WSD with linear decay over the last 40% to 0. Final validation loss by peak LR:\n" + json.dumps(self.pilot))

@@ -150,7 +150,7 @@ def main():
                      reconstruction_vs_own_logged_lr=vs_hist(S, os.path.join(base, "runs", f"claude_agent_gpt2_small_s{s}.json")),
                      static_reconstruction_vs_static_logged_lr=vs_hist(static, st_hist[s]))
             lr = S["lr"]
-            r["realised_lr_at"] = {str(k): float(lr[k]) for k in (0, 199, 200, 275, 425, 574, 575, 1000, 5492, 5493, 7000, 9000, 9155)}
+            r["realised_lr_at"] = {str(k): float(lr[k]) for k in (0, 199, 200, 275, 425, 574, 575, 1000, 5492, 5493, 7000, 9000, 9155) if k < len(lr)}  # iter 19: batch_mult 2 => fewer steps
             r["static_lr_at"] = {k: float(static["lr"][int(k)]) for k in r["realised_lr_at"]}
             res["seeds"][str(s)] = r
     else:

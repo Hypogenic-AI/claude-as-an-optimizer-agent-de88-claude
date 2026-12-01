@@ -56,3 +56,127 @@ out = dict(rows=rows, summary=summary, seeds=seeds,
            f"diverged = final val > {DIVERGED}; train_loss_at = 50-step-smoothed training loss at that budget fraction")
 json.dump(out, open(os.path.join(ROOT, "results/tuning/prior_table.json"), "w"), indent=1)
 print(json.dumps(summary, indent=1))
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Iteration 18: paired cooldown-shape comparison (results/tuning/runs/cd_{linear,sqrt,cosine}_lr2.0e-3_gpt2_small_s10N.json).
+# Every branch resumes the SAME 60% state of its tuning seed (cd_stable_lr2.0e-3, harness --save_state_at_frac 0.6 / --init_state),
+# so within-seed differences isolate the cooldown shape. Written to results/tuning/prior_table_v4.json = prior_table.json + a
+# `cooldown_paired` section (prior_table.json itself is left as is; --lr_prior_v3 keeps reading it). Pre-declared: every branch on
+# disk is used whatever its loss. Differences are shape - linear (negative = lower loss than linear); gain = linear - shape.
+SHAPES = ("linear", "sqrt", "cosine")
+CD_KEYS = ("last", "ema_0.98", "ema_0.99", "ema_0.995")
+
+
+def cooldown_paired():
+    br = {}
+    for f in sorted(glob.glob(os.path.join(ROOT, "results/tuning/runs/cd_*_lr2.0e-3_gpt2_small_s*.json"))):
+        d = json.load(open(f))
+        sh = d["arm"].split("_")[1]
+        if sh not in SHAPES:
+            continue
+        assert d["seed"] >= 100 and d["tokens_processed_total"] == BUDGET, f
+        r, st = d["final_recipe"], d["init_state"]
+        assert (r["peak_lr"], r["decay_start"], r["decay_shape"], r["min_lr_ratio"], r["wd"], r["clip"]) == (0.002, 0.6, sh, 0.0, 0.1, 1.0), f
+        assert st["resumed_step"] == 5494, f
+        e = d["branch_eval_val_final_split"]
+        br[(sh, d["seed"])] = dict(shape=sh, seed=d["seed"], source=os.path.relpath(f, ROOT), state=st["path"],
+                                   final_val={k: e[k] for k in CD_KEYS},
+                                   train_loss_smoothed50_at_end=round(train_at(d["hist"], 1.0), 4))
+    if not br:
+        return None
+    seeds = sorted({s for (_, s) in br})
+    assert all(("linear", s) in br for s in seeds), "every seed needs its linear (reference) branch"
+    paired = []
+    for sh in SHAPES[1:]:
+        ss = [s for s in seeds if (sh, s) in br]
+        if not ss:
+            continue
+        row = dict(shape=sh, vs="linear", n=len(ss), seeds=ss)
+        for k in ("last", "ema_0.99"):
+            dif = np.array([br[(sh, s)]["final_val"][k] - br[("linear", s)]["final_val"][k] for s in ss])
+            row[k] = dict(per_seed_diff=[round(float(x), 4) for x in dif], mean_diff=round(float(dif.mean()), 4),
+                          sd_diff=round(float(dif.std(ddof=1)), 4) if len(dif) > 1 else None,
+                          n_seeds_lower_than_linear=int((dif < 0).sum()))
+        paired.append(row)
+    return dict(branches=sorted(br.values(), key=lambda x: (SHAPES.index(x["shape"]), x["seed"])), paired=paired, seeds=seeds,
+                note="tuning seeds only; each seed: one static run (peak 2e-3 after 200-step warmup, wd 0.1, clip 1.0) trained to 60% of "
+                     "the 300M-token budget, state saved; every branch resumes that identical state and decays 2e-3 -> 0 over the last "
+                     "40% with the given shape (linear 1-q, sqrt 1-sqrt(q), cosine 0.5(1+cos(pi q))). final_val = validation loss "
+                     "(agent split, 524K tokens) of the last weights and of each EMA; diff = shape - linear (negative = better than linear)")
+
+
+cp = cooldown_paired()
+if cp is not None:
+    out4 = dict(out, cooldown_paired=cp)
+    json.dump(out4, open(os.path.join(ROOT, "results/tuning/prior_table_v4.json"), "w"), indent=1)
+    print(json.dumps(cp["paired"], indent=1))
+
+
+# ---------------------------------------------------------------------------------------------------------------------------------
+# Iteration 19: paired cooldown-OPTIMIZER screen (results/tuning/runs/co_*_gpt2_small_s10N.json). Every branch resumes the SAME 60%
+# state as iteration 18 (cd_stable_lr2.0e-3, step 5494), keeps the linear 0.6 -> 0 decay, and applies the candidate's agent ops right
+# after resume through harness.apply_ops (--resume_ops = what the agent would issue at its 60% decision). Control C0 = the
+# iteration-18 cd_linear branch of the same seed (no op); co_c0_none = a same-job rerun of C0 (nondeterminism check, NOT the control).
+# gain = C0 - candidate (positive = candidate has LOWER val loss). Pre-declared gate (planning.md, iteration 19): GO iff some candidate
+# has mean gain >= +0.002 on EMA-0.99 val AND gain > 0 on 4/4 seeds (s100-103). Every branch on disk is used whatever its loss.
+CO_CANDS = {"co_c1_wd0.2": "C1 set_wd 0.2", "co_c2_wd0": "C2 set_wd 0.0", "co_c3_beta2_0.99": "C3 set_beta2 0.99",
+            "co_c4_batch2": "C4 set_batch batch_mult 2 (64 seqs/step)"}
+GATE_MIN_GAIN, GATE_KEY = 0.002, "ema_0.99"
+
+
+def _co_branch(f):
+    d = json.load(open(f))
+    assert d["seed"] >= 100 and d["tokens_processed_total"] == BUDGET, f
+    assert d["init_state"]["resumed_step"] == 5494, f
+    return d
+
+
+def cooldown_opt_paired():
+    c0 = {}
+    for f in sorted(glob.glob(os.path.join(ROOT, "results/tuning/runs/cd_linear_lr2.0e-3_gpt2_small_s*.json"))):
+        d = _co_branch(f)
+        c0[d["seed"]] = dict(source=os.path.relpath(f, ROOT), final_val={k: d["branch_eval_val_final_split"][k] for k in CD_KEYS})
+    br, rerun = [], []
+    for f in sorted(glob.glob(os.path.join(ROOT, "results/tuning/runs/co_*_gpt2_small_s*.json"))):
+        d = _co_branch(f)
+        arm = d["arm"]
+        r = d["resume_ops"]
+        assert (r["rec_before"]["peak_lr"], r["rec_before"]["decay_start"], r["rec_before"]["decay_shape"], r["rec_before"]["wd"]) == (0.002, 0.6, "linear", 0.1), f
+        e = dict(arm=arm, seed=d["seed"], ops=r["ops"], rec_after=r["rec_after"], main_steps=d["main_steps"], source=os.path.relpath(f, ROOT),
+                 final_val={k: d["branch_eval_val_final_split"][k] for k in CD_KEYS}, gpu=d["gpu"])
+        (rerun if arm == "co_c0_none" else br).append(e)
+    if not br and not rerun:
+        return None
+    paired = []
+    for arm, label in CO_CANDS.items():
+        g = sorted([b for b in br if b["arm"] == arm and b["seed"] in c0], key=lambda b: b["seed"])
+        if not g:
+            continue
+        row = dict(candidate=arm, label=label, ops=g[0]["ops"], vs="C0 (iteration-18 cd_linear branch, same seed, no op)", n=len(g),
+                   seeds=[b["seed"] for b in g])
+        for k in CD_KEYS:
+            gain = np.array([c0[b["seed"]]["final_val"][k] - b["final_val"][k] for b in g])
+            row[k] = dict(per_seed_gain=[round(float(x), 4) for x in gain], mean_gain=round(float(gain.mean()), 4),
+                          sd_gain=round(float(gain.std(ddof=1)), 4) if len(gain) > 1 else None, n_seeds_better_than_c0=int((gain > 0).sum()))
+        gk = row[GATE_KEY]
+        row["gate_pass"] = bool(len(g) == 4 and gk["mean_gain"] >= GATE_MIN_GAIN and gk["n_seeds_better_than_c0"] == 4)
+        paired.append(row)
+    nondet = [dict(seed=x["seed"], c0_rerun=x["final_val"], c0=c0[x["seed"]]["final_val"],
+                   rerun_minus_c0={k: round(x["final_val"][k] - c0[x["seed"]]["final_val"][k], 4) for k in CD_KEYS}) for x in rerun if x["seed"] in c0]
+    return dict(c0={str(s): v for s, v in sorted(c0.items())}, branches=sorted(br, key=lambda b: (b["arm"], b["seed"])), paired=paired,
+                nondeterminism_check=nondet,
+                gate=dict(rule=f"GO iff mean gain >= +{GATE_MIN_GAIN} on {GATE_KEY} val AND gain > 0 on 4/4 tuning seeds (s100-103)",
+                          go=any(p["gate_pass"] for p in paired), passing=[p["candidate"] for p in paired if p["gate_pass"]]),
+                note="tuning seeds only; every branch resumes the identical 60% state (static peak 2e-3, wd 0.1, beta2 0.95, clip 1.0, "
+                     "32 seqs/step; step 5494) and decays 2e-3 -> 0 linearly over the last 40%; the candidate's ops are applied at the "
+                     "resume point with the same apply_ops used for agent decisions. final_val = val loss (agent split, 524K tokens) of the "
+                     "last weights and of each EMA; gain = C0 - candidate (positive = better than the static cooldown)")
+
+
+co = cooldown_opt_paired()
+if co is not None:
+    out5 = dict(json.load(open(os.path.join(ROOT, "results/tuning/prior_table_v4.json"))), cooldown_opt_paired=co)
+    json.dump(out5, open(os.path.join(ROOT, "results/tuning/prior_table_v5.json"), "w"), indent=1)
+    print(json.dumps(dict(paired=[{k: p[k] for k in ("candidate", "n", "ema_0.99", "last", "gate_pass")} for p in co["paired"]],
+                          nondeterminism=co["nondeterminism_check"], gate=co["gate"]), indent=1))

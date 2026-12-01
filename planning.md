@@ -255,3 +255,45 @@ decision log now records them.
     opus_live_report 20/20 checks pass.
   - The remaining gap is run-to-run bimodality of 2e-3 (about 0.03–0.05; s5 −0.033, s4 +0.028 with identical schedules).
     The EMA gain is about +0.003.
+
+## Iteration 19 design note (paired cooldown-OPTIMIZER screen; gate pre-declared before any branch finished)
+- Parent b9837cf (iteration 17 scored state). Attempt 1 at this node (iteration 18, 91ee73f, REJECTED, NO-GO) showed that linear-to-0
+  is the best cooldown *shape* (paired branches from identical 60% states; paired sd ~0.0003). Its tuning-only harness hooks
+  (`--save_state_at_frac` / `--init_state`), the 16 tuning run JSONs, `prior_table_v4.json` and the scripts were restored
+  verbatim with `git show 91ee73f:<path>`; the `--cooldown_prior` controller flag was NOT restored (unused).
+- Current recipe values (src/harness.py + static recipe): wd 0.1 (2-D params only), AdamW betas (0.9, 0.95) (beta2 default 0.95),
+  clip 1.0, 32 seqs x 1024 tokens per step (batch_mult 1), 60% state at step 5494 (3662 steps left; 1831 at batch_mult 2 = exact budget).
+- New hook `--resume_ops JSON` (harness; tuning only, asserted: needs `--init_state`, no controller, out_dir != results): applies the
+  op list right after resume through the same `apply_ops()` used for agent decisions (the scripted controller cannot be combined
+  with `--init_state`, which asserts controller None). Flag off -> no code path change; controllers.py/prompt untouched.
+- Candidates (agent ops at the 60% decision; linear 0.6 -> 0 decay unchanged):
+  C0 control = iteration-18 `cd_linear` branch (no op), plus one same-job rerun `co_c0_none` s100 (nondeterminism check);
+  C1 `set_wd` 0.2; C2 `set_wd` 0.0; C3 `set_beta2` 0.99 (current 0.95); C4 `set_batch` batch_mult 2 (64 seqs).
+- Stage A: C1-C4 on tuning s100, s101 (+ C0 rerun s100) = array of 9 (`scripts/runs_co_stageA.txt`). Stage B: best Stage-A
+  candidate (+ runner-up if within 0.001 of best) on s102, s103. Ranking statistic for Stage A = mean EMA-0.99 gain over C0.
+- PRE-DECLARED GATE (before any Claude call): GO iff a candidate has paired gain >= +0.002 on EMA-0.99 val AND gain > 0 on 4/4
+  seeds (s100-103). Else NO-GO: no agent rerun, scored state left untouched (md5-verified), paired table reported as a negative
+  result. Shortcut (pre-declared): if no Stage-A candidate has mean EMA-0.99 gain >= +0.002 with both seeds positive, the gate
+  cannot pass and Stage B is still run for the best candidate only if capacity allows (it can only confirm NO-GO).
+- If GO: controller flag `--cooldown_opt_prior <prior_table_v5.json>` (default off, prompt byte-identical when off) with one neutral
+  paragraph listing every candidate incl. losers and C0, then live claude-opus-5-5 s0-5 with the iteration-17 flags + the new flag;
+  all 6 seeds primary; one logged infrastructure resubmit.
+- Data boundaries: tuning seeds >= 100 only, outputs only under results/tuning/; no scored seed or test data used.
+- Slurm: smoke 2348711 (C1 100 steps + C4 50 steps from s100 60% state, `src/smoke_resume_ops_check.py`); Stage A array 2348712
+  (afterok on the smoke). 1 CPU / 12 GB per task (MaxRSS ~4.8 GB) so tasks fit the A100s with free GPUs but few free CPUs.
+- **Outcome (iteration 19).**
+  - Smoke 2348711: every check passed.
+  - Stage A 2348712 (EMA-0.99 gain vs C0):
+    - C1 wd 0.2: −0.0038 (s100/101).
+    - C2 wd 0: +0.0007.
+    - C3 β2 0.99: +0.0493 / +0.0499.
+    - C4 batch ×2: +0.0256.
+    - C0 rerun differs by −0.0002 (nondeterminism floor).
+  - Stage B 2348837: C3 on s102/s103, submitted speculatively while the s101 Stage-A branches ran; the pre-declared rule then
+    selected C3 alone. Result +0.0499 / +0.0499.
+  - **GATE: GO** (C3 +0.0498 ± 0.0003, 4/4).
+  - Agent array 2348889 (6/6 COMPLETED, no resubmit): 6/6 seeds applied `set_beta2` 0.99 at 60%. 4/6 also applied `set_batch`
+    ×2 (an unscreened combination). 6/6 kept last weights.
+  - Validation vs static 2e-3: +0.0448 [0.029, 0.060], 6/6 seeds. vs frozen: +0.0967. 26/66 non-default.
+  - All integrity checks pass (REPORT.md, Iteration 19).
+  - Schedule diff: 2349051 failed (IndexError on fewer steps with batch ×2); fixed and rerun as 2349053.
