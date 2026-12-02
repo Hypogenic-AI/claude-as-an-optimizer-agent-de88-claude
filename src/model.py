@@ -10,6 +10,10 @@ ARCHS = {
     "gpt2_small": dict(kind="gpt2", n_layer=12, n_head=12, n_embd=768, vocab_size=50304, block_size=1024),
     "llama_small": dict(kind="llama", n_layer=12, n_head=12, n_embd=768, vocab_size=50304, block_size=1024,
                         mlp_hidden=2048, qk_norm=True),
+    # generalization study (src/tasks.py): GPT-2 medium (3c) and GPT-2 small with the unpadded 50257 vocab of the OpenAI
+    # checkpoint (3d, continued pretraining from the pretrained base weights)
+    "gpt2_medium": dict(kind="gpt2", n_layer=24, n_head=16, n_embd=1024, vocab_size=50304, block_size=1024),
+    "gpt2_small_v50257": dict(kind="gpt2", n_layer=12, n_head=12, n_embd=768, vocab_size=50257, block_size=1024),
 }
 
 
@@ -138,3 +142,35 @@ class LM(nn.Module):
 
 def build(arch):
     return LM(ARCHS[arch])
+
+
+def load_hf_gpt2(model, path):
+    """Copy OpenAI GPT-2 weights (HF `model.safetensors`, Conv1D layout) into an LM of kind gpt2 with vocab 50257.
+    The safetensors file is parsed directly (8-byte header length, JSON header, raw little-endian tensors)."""
+    import json, struct
+    import numpy as np
+    with open(path, "rb") as f:
+        n = struct.unpack("<Q", f.read(8))[0]
+        hdr = json.loads(f.read(n))
+        base = 8 + n
+        raw = {}
+        for k, v in hdr.items():
+            if k == "__metadata__":
+                continue
+            assert v["dtype"] == "F32", (k, v["dtype"])
+            a, b = v["data_offsets"]
+            f.seek(base + a)
+            raw[k.removeprefix("transformer.")] = torch.from_numpy(np.frombuffer(f.read(b - a), dtype="<f4").copy().reshape(v["shape"]))
+    sd = {"wte.weight": raw["wte.weight"], "wpe.weight": raw["wpe.weight"], "ln_f.weight": raw["ln_f.weight"], "ln_f.bias": raw["ln_f.bias"]}
+    for i in range(model.cfg["n_layer"]):
+        h = f"h.{i}."
+        m = {"ln1": "ln_1", "ln2": "ln_2"}
+        for ours, theirs in m.items():
+            sd[f"blocks.{i}.{ours}.weight"] = raw[h + theirs + ".weight"]; sd[f"blocks.{i}.{ours}.bias"] = raw[h + theirs + ".bias"]
+        for ours, theirs in {"attn.qkv": "attn.c_attn", "attn.proj": "attn.c_proj", "mlp.fc": "mlp.c_fc", "mlp.proj": "mlp.c_proj"}.items():
+            sd[f"blocks.{i}.{ours}.weight"] = raw[h + theirs + ".weight"].t().contiguous()  # Conv1D (in, out) -> Linear (out, in)
+            sd[f"blocks.{i}.{ours}.bias"] = raw[h + theirs + ".bias"]
+    sd["lm_head.weight"] = sd["wte.weight"]  # tied
+    missing, unexpected = model.load_state_dict(sd, strict=False)
+    assert not unexpected and not missing, (missing, unexpected)
+    return model

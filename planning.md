@@ -297,3 +297,34 @@ decision log now records them.
   - Validation vs static 2e-3: +0.0448 [0.029, 0.060], 6/6 seeds. vs frozen: +0.0967. 26/66 non-default.
   - All integrity checks pass (REPORT.md, Iteration 19).
   - Schedule diff: 2349051 failed (IndexError on fewer steps with batch ×2); fixed and rerun as 2349053.
+
+## Generalization study (after AutoResearch; pre-declared 2026-12-01 before any generalization result)
+- **Frozen agent** = AutoResearch best 89febca (iteration 19): the live flags of `scripts/runs_opus_cooldown_opt.txt`
+  (`src/gen_plan.py` FROZEN_AGENT_FLAGS), claude-opus-5-5, live call at every decision, no replay, no reruns on outcome. Only
+  factual task strings are substituted (`src/tasks.py`: model, data, budget, horizon ratio, LR-practice sentence, probe-cost %);
+  with `--task gpt2_fineweb` 2048 prompts are byte-identical to 89febca (`src/gen_prompt_identity.py`).
+- **Tasks** (`src/tasks.py`): (a) `llama_fineweb` Llama-style ~162M (RoPE/RMSNorm/SwiGLU/QK-norm, no biases, untied) FineWeb
+  300M tokens; (b) `gpt2_edu` GPT-2 small on FineWeb-Edu 300M; (d) `gpt2_code_cpt` continued pretraining of the OpenAI GPT-2
+  124M base on Python code (codeparrot-clean) 100M tokens; (c) `gpt2m_fineweb` GPT-2 medium 200M tokens only if compute allows
+  (it will be stated as not run otherwise). All start from the same transferred nanoGPT recipe (6e-4, wd 0.1, decay at 90% to 0.1x).
+- **Seeds**: evaluation 0-3 (paired), tuning 100-101 (disjoint). GPT-2 small static_agent_recipe on its 6 scored seeds 0-5.
+- **Arms per task**: claude_transfer (variant i: no tuning table of this task; GPT-2-small/FineWeb tables labelled as a
+  different task), claude_tuned (variant ii: this task's own full-budget LR table + cooldown screen, labelled), frozen, rule,
+  random, adamw_wsd_lr<best>, adamw_cos_lr<best>, static_agent_recipe (modal final recipe of claude_tuned, scripted, no LLM).
+- **Static tuning**: WSD peak-LR grid of 3 values per task (`LR_GRID`), linear decay to 0 over the last 40%; cosine (decay from
+  the end of warmup to 0) at the best WSD LR; selection by mean tuning-seed validation loss; pre-declared best static = the lower
+  of the two. If the best WSD LR is at a grid edge this is reported (no silent extension).
+- **Cooldown screen** (same candidates as GPT-2 small): 60% state of each tuning seed's best-LR WSD run; C0 no-op, C1 wd 0.2,
+  C2 wd 0, C3 beta2 0.99, C4 batch x2; gain = C0 - candidate on val (last weights and EMAs).
+- **static_agent_recipe rule** (`gen_plan.modal`): modal step-0 LR; modal decay; each other op included iff issued on >= half of
+  the seeds, modal value, modal point (tie -> earliest); modal final weights. Reproduces the GPT-2 recipe (2e-3, decay 0.6,
+  beta2 0.99 + batch x2 at 60%, last weights) from the 89febca logs.
+- **Metric**: held-out TEST loss on the first 4,194,304 tokens of each task's report-only split (`src/gen_test_eval.py`;
+  FineWeb tasks: `splits/heldout_test_000000.bin`; GPT-2 small main-study ckpts read-only on the same split). Decisions and
+  selection use validation only. Gains = reference - agent with 95% t-CIs over the paired seeds.
+- **Outcome (2026-12-02).**
+  - All pre-declared arms of (a), (b) and (d) completed on 4 paired seeds. (c) GPT-2 medium was not run (compute).
+  - Grid-edge extensions (code 2e-3, Llama 5e-4) were worse, so the selections stand.
+  - Agent vs `static_agent_recipe`: +0.0035 / +0.0012 / −0.0001 / +0.0009 (GPT-2 small / Llama / Edu / code; all CIs include 0).
+  - Agent vs best static: +0.044 / +0.054 / +0.059 / +0.015 with tables, and −0.015 / +0.051 / +0.058 / +0.011 without.
+  - Details: REPORT.md "Generalization study"; `results/generalization/summary.md`.

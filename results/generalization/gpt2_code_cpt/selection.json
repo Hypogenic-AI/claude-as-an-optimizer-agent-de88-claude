@@ -1,0 +1,30 @@
+{
+ "task": "gpt2_code_cpt",
+ "tuning_seeds": [
+  100,
+  101
+ ],
+ "wsd_val": {
+  "1.0e-4": [
+   1.08249,
+   1.0803
+  ],
+  "3.0e-4": [
+   1.03452,
+   1.03125
+  ],
+  "1.0e-3": [
+   1.03227,
+   1.02797
+  ]
+ },
+ "best_wsd_lr": 0.001,
+ "best_wsd_mean": 1.0301200000000001,
+ "best_at_grid_edge": true,
+ "cos_val": [
+  1.02617,
+  1.02386
+ ],
+ "cos_mean": 1.025015,
+ "best_static": "adamw_cos_lr1.0e-3"
+}

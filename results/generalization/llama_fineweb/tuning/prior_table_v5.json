@@ -1,0 +1,514 @@
+{
+ "task": "llama_fineweb",
+ "rows": [
+  {
+   "peak_lr": 0.001,
+   "seed": 100,
+   "final_val_loss": 3.78209,
+   "source": "results/generalization/llama_fineweb/tuning/runs/tune_wsd_lr1.0e-3_llama_small_s100.json",
+   "train_loss_at": {
+    "30%": 4.2636,
+    "60%": 4.0993,
+    "90%": 3.7952
+   }
+  },
+  {
+   "peak_lr": 0.001,
+   "seed": 101,
+   "final_val_loss": 3.78625,
+   "source": "results/generalization/llama_fineweb/tuning/runs/tune_wsd_lr1.0e-3_llama_small_s101.json",
+   "train_loss_at": {
+    "30%": 4.3103,
+    "60%": 4.0839,
+    "90%": 3.8681
+   }
+  },
+  {
+   "peak_lr": 0.002,
+   "seed": 100,
+   "final_val_loss": 3.79085,
+   "source": "results/generalization/llama_fineweb/tuning/runs/tune_wsd_lr2.0e-3_llama_small_s100.json",
+   "train_loss_at": {
+    "30%": 4.2954,
+    "60%": 4.1531,
+    "90%": 3.8195
+   }
+  },
+  {
+   "peak_lr": 0.002,
+   "seed": 101,
+   "final_val_loss": 3.7827,
+   "source": "results/generalization/llama_fineweb/tuning/runs/tune_wsd_lr2.0e-3_llama_small_s101.json",
+   "train_loss_at": {
+    "30%": 4.3403,
+    "60%": 4.1298,
+    "90%": 3.8831
+   }
+  },
+  {
+   "peak_lr": 0.004,
+   "seed": 100,
+   "final_val_loss": 3.82341,
+   "source": "results/generalization/llama_fineweb/tuning/runs/tune_wsd_lr4.0e-3_llama_small_s100.json",
+   "train_loss_at": {
+    "30%": 4.3729,
+    "60%": 4.2585,
+    "90%": 3.8897
+   }
+  },
+  {
+   "peak_lr": 0.004,
+   "seed": 101,
+   "final_val_loss": 3.82763,
+   "source": "results/generalization/llama_fineweb/tuning/runs/tune_wsd_lr4.0e-3_llama_small_s101.json",
+   "train_loss_at": {
+    "30%": 4.4728,
+    "60%": 4.245,
+    "90%": 3.9647
+   }
+  }
+ ],
+ "summary": [
+  {
+   "peak_lr": 0.001,
+   "n": 2,
+   "seeds": [
+    100,
+    101
+   ],
+   "mean_final_val": 3.7842,
+   "sd_final_val": 0.0029,
+   "min_final_val": 3.7821,
+   "max_final_val": 3.7862,
+   "n_diverged": 0,
+   "mean_train_loss_smoothed50_at": {
+    "30%": 4.287,
+    "60%": 4.0916,
+    "90%": 3.8316
+   }
+  },
+  {
+   "peak_lr": 0.002,
+   "n": 2,
+   "seeds": [
+    100,
+    101
+   ],
+   "mean_final_val": 3.7868,
+   "sd_final_val": 0.0058,
+   "min_final_val": 3.7827,
+   "max_final_val": 3.7908,
+   "n_diverged": 0,
+   "mean_train_loss_smoothed50_at": {
+    "30%": 4.3178,
+    "60%": 4.1415,
+    "90%": 3.8513
+   }
+  },
+  {
+   "peak_lr": 0.004,
+   "n": 2,
+   "seeds": [
+    100,
+    101
+   ],
+   "mean_final_val": 3.8255,
+   "sd_final_val": 0.003,
+   "min_final_val": 3.8234,
+   "max_final_val": 3.8276,
+   "n_diverged": 0,
+   "mean_train_loss_smoothed50_at": {
+    "30%": 4.4229,
+    "60%": 4.2517,
+    "90%": 3.9272
+   }
+  }
+ ],
+ "seeds": [
+  100,
+  101
+ ],
+ "field_note": "FIELD NOTE (from these tuning runs): mean 50-step-smoothed training loss at 30%/60%/90% of the budget by peak LR: {\"0.001\": {\"30%\": 4.287, \"60%\": 4.0916, \"90%\": 3.8316}, \"0.002\": {\"30%\": 4.3178, \"60%\": 4.1415, \"90%\": 3.8513}, \"0.004\": {\"30%\": 4.4229, \"60%\": 4.2517, \"90%\": 3.9272}}; the lowest mean final validation loss was at peak LR 0.001.",
+ "note": "llama_fineweb: tuning seeds [100, 101] only; final val_loss on the task's agent validation split; static WSD recipe (warmup 200, constant, linear decay over the last 40% to 0, wd 0.1, clip 1.0); never on evaluation seeds",
+ "screen_peak_lr": 0.001,
+ "screen_peak_lr_text": "0.001",
+ "cooldown_opt_paired": {
+  "c0": {
+   "100": {
+    "source": "results/generalization/llama_fineweb/tuning/runs/co_c0_none_lr1.0e-3_llama_small_s100.json",
+    "final_val": {
+     "last": 3.78209,
+     "ema_0.98": 3.78211,
+     "ema_0.99": 3.78058,
+     "ema_0.995": 3.78493
+    }
+   },
+   "101": {
+    "source": "results/generalization/llama_fineweb/tuning/runs/co_c0_none_lr1.0e-3_llama_small_s101.json",
+    "final_val": {
+     "last": 3.78631,
+     "ema_0.98": 3.78644,
+     "ema_0.99": 3.78493,
+     "ema_0.995": 3.78751
+    }
+   }
+  },
+  "branches": [
+   {
+    "arm": "co_c1_wd0.2",
+    "seed": 100,
+    "ops": [
+     {
+      "op": "set_wd",
+      "wd": 0.2
+     }
+    ],
+    "final_val": {
+     "last": 3.78367,
+     "ema_0.98": 3.78358,
+     "ema_0.99": 3.78173,
+     "ema_0.995": 3.7869
+    },
+    "main_steps": 9156,
+    "gpu": "NVIDIA A100 80GB PCIe"
+   },
+   {
+    "arm": "co_c1_wd0.2",
+    "seed": 101,
+    "ops": [
+     {
+      "op": "set_wd",
+      "wd": 0.2
+     }
+    ],
+    "final_val": {
+     "last": 3.78801,
+     "ema_0.98": 3.78802,
+     "ema_0.99": 3.78619,
+     "ema_0.995": 3.78938
+    },
+    "main_steps": 9156,
+    "gpu": "NVIDIA A100 80GB PCIe"
+   },
+   {
+    "arm": "co_c2_wd0",
+    "seed": 100,
+    "ops": [
+     {
+      "op": "set_wd",
+      "wd": 0.0
+     }
+    ],
+    "final_val": {
+     "last": 3.78171,
+     "ema_0.98": 3.78183,
+     "ema_0.99": 3.78056,
+     "ema_0.995": 3.78417
+    },
+    "main_steps": 9156,
+    "gpu": "NVIDIA A100 80GB PCIe"
+   },
+   {
+    "arm": "co_c2_wd0",
+    "seed": 101,
+    "ops": [
+     {
+      "op": "set_wd",
+      "wd": 0.0
+     }
+    ],
+    "final_val": {
+     "last": 3.78583,
+     "ema_0.98": 3.78605,
+     "ema_0.99": 3.78481,
+     "ema_0.995": 3.78687
+    },
+    "main_steps": 9156,
+    "gpu": "NVIDIA A100 80GB PCIe"
+   },
+   {
+    "arm": "co_c3_beta2_0.99",
+    "seed": 100,
+    "ops": [
+     {
+      "op": "set_beta2",
+      "beta2": 0.99
+     }
+    ],
+    "final_val": {
+     "last": 3.73058,
+     "ema_0.98": 3.73164,
+     "ema_0.99": 3.73185,
+     "ema_0.995": 3.73667
+    },
+    "main_steps": 9156,
+    "gpu": "NVIDIA A100 80GB PCIe"
+   },
+   {
+    "arm": "co_c3_beta2_0.99",
+    "seed": 101,
+    "ops": [
+     {
+      "op": "set_beta2",
+      "beta2": 0.99
+     }
+    ],
+    "final_val": {
+     "last": 3.73431,
+     "ema_0.98": 3.73538,
+     "ema_0.99": 3.73574,
+     "ema_0.995": 3.74093
+    },
+    "main_steps": 9156,
+    "gpu": "NVIDIA A100 80GB PCIe"
+   },
+   {
+    "arm": "co_c4_batch2",
+    "seed": 100,
+    "ops": [
+     {
+      "op": "set_batch",
+      "batch_mult": 2
+     }
+    ],
+    "final_val": {
+     "last": 3.74923,
+     "ema_0.98": 3.75042,
+     "ema_0.99": 3.75473,
+     "ema_0.995": 3.78153
+    },
+    "main_steps": 7325,
+    "gpu": "NVIDIA A100 80GB PCIe"
+   },
+   {
+    "arm": "co_c4_batch2",
+    "seed": 101,
+    "ops": [
+     {
+      "op": "set_batch",
+      "batch_mult": 2
+     }
+    ],
+    "final_val": {
+     "last": 3.75444,
+     "ema_0.98": 3.75546,
+     "ema_0.99": 3.75944,
+     "ema_0.995": 3.78408
+    },
+    "main_steps": 7325,
+    "gpu": "NVIDIA A100 80GB PCIe"
+   }
+  ],
+  "paired": [
+   {
+    "candidate": "co_c1_wd0.2",
+    "label": "C1 set_wd 0.2",
+    "ops": [
+     {
+      "op": "set_wd",
+      "wd": 0.2
+     }
+    ],
+    "vs": "C0 (no-op branch, same seed, same state)",
+    "n": 2,
+    "seeds": [
+     100,
+     101
+    ],
+    "last": {
+     "per_seed_gain": [
+      -0.0016,
+      -0.0017
+     ],
+     "mean_gain": -0.0016,
+     "sd_gain": 0.0001,
+     "n_seeds_better_than_c0": 0
+    },
+    "ema_0.98": {
+     "per_seed_gain": [
+      -0.0015,
+      -0.0016
+     ],
+     "mean_gain": -0.0015,
+     "sd_gain": 0.0001,
+     "n_seeds_better_than_c0": 0
+    },
+    "ema_0.99": {
+     "per_seed_gain": [
+      -0.0011,
+      -0.0013
+     ],
+     "mean_gain": -0.0012,
+     "sd_gain": 0.0001,
+     "n_seeds_better_than_c0": 0
+    },
+    "ema_0.995": {
+     "per_seed_gain": [
+      -0.002,
+      -0.0019
+     ],
+     "mean_gain": -0.0019,
+     "sd_gain": 0.0001,
+     "n_seeds_better_than_c0": 0
+    }
+   },
+   {
+    "candidate": "co_c2_wd0",
+    "label": "C2 set_wd 0.0",
+    "ops": [
+     {
+      "op": "set_wd",
+      "wd": 0.0
+     }
+    ],
+    "vs": "C0 (no-op branch, same seed, same state)",
+    "n": 2,
+    "seeds": [
+     100,
+     101
+    ],
+    "last": {
+     "per_seed_gain": [
+      0.0004,
+      0.0005
+     ],
+     "mean_gain": 0.0004,
+     "sd_gain": 0.0001,
+     "n_seeds_better_than_c0": 2
+    },
+    "ema_0.98": {
+     "per_seed_gain": [
+      0.0003,
+      0.0004
+     ],
+     "mean_gain": 0.0003,
+     "sd_gain": 0.0001,
+     "n_seeds_better_than_c0": 2
+    },
+    "ema_0.99": {
+     "per_seed_gain": [
+      0.0,
+      0.0001
+     ],
+     "mean_gain": 0.0001,
+     "sd_gain": 0.0001,
+     "n_seeds_better_than_c0": 2
+    },
+    "ema_0.995": {
+     "per_seed_gain": [
+      0.0008,
+      0.0006
+     ],
+     "mean_gain": 0.0007,
+     "sd_gain": 0.0001,
+     "n_seeds_better_than_c0": 2
+    }
+   },
+   {
+    "candidate": "co_c3_beta2_0.99",
+    "label": "C3 set_beta2 0.99",
+    "ops": [
+     {
+      "op": "set_beta2",
+      "beta2": 0.99
+     }
+    ],
+    "vs": "C0 (no-op branch, same seed, same state)",
+    "n": 2,
+    "seeds": [
+     100,
+     101
+    ],
+    "last": {
+     "per_seed_gain": [
+      0.0515,
+      0.052
+     ],
+     "mean_gain": 0.0518,
+     "sd_gain": 0.0003,
+     "n_seeds_better_than_c0": 2
+    },
+    "ema_0.98": {
+     "per_seed_gain": [
+      0.0505,
+      0.0511
+     ],
+     "mean_gain": 0.0508,
+     "sd_gain": 0.0004,
+     "n_seeds_better_than_c0": 2
+    },
+    "ema_0.99": {
+     "per_seed_gain": [
+      0.0487,
+      0.0492
+     ],
+     "mean_gain": 0.049,
+     "sd_gain": 0.0003,
+     "n_seeds_better_than_c0": 2
+    },
+    "ema_0.995": {
+     "per_seed_gain": [
+      0.0483,
+      0.0466
+     ],
+     "mean_gain": 0.0474,
+     "sd_gain": 0.0012,
+     "n_seeds_better_than_c0": 2
+    }
+   },
+   {
+    "candidate": "co_c4_batch2",
+    "label": "C4 set_batch batch_mult 2 (64 seqs/step)",
+    "ops": [
+     {
+      "op": "set_batch",
+      "batch_mult": 2
+     }
+    ],
+    "vs": "C0 (no-op branch, same seed, same state)",
+    "n": 2,
+    "seeds": [
+     100,
+     101
+    ],
+    "last": {
+     "per_seed_gain": [
+      0.0329,
+      0.0319
+     ],
+     "mean_gain": 0.0324,
+     "sd_gain": 0.0007,
+     "n_seeds_better_than_c0": 2
+    },
+    "ema_0.98": {
+     "per_seed_gain": [
+      0.0317,
+      0.031
+     ],
+     "mean_gain": 0.0313,
+     "sd_gain": 0.0005,
+     "n_seeds_better_than_c0": 2
+    },
+    "ema_0.99": {
+     "per_seed_gain": [
+      0.0259,
+      0.0255
+     ],
+     "mean_gain": 0.0257,
+     "sd_gain": 0.0003,
+     "n_seeds_better_than_c0": 2
+    },
+    "ema_0.995": {
+     "per_seed_gain": [
+      0.0034,
+      0.0034
+     ],
+     "mean_gain": 0.0034,
+     "sd_gain": 0.0,
+     "n_seeds_better_than_c0": 2
+    }
+   }
+  ],
+  "note": "llama_fineweb: tuning seeds only; branches resume the identical 60% state of the best-LR (0.001) WSD tuning run; gain = C0 - candidate (positive = better)"
+ }
+}

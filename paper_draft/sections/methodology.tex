@@ -1,0 +1,101 @@
+\section{Method and Experimental Setup}
+\label{sec:method}
+
+\subsection{Problem setup}
+A run trains a model for a fixed budget of $B$ tokens. A controller observes the run at decision points $p_0 < p_1 < \dots < p_K$ (fractions of $B$) and returns a list of operations that change the training recipe for the rest of the run. Its goal is the lowest held-out test loss of the final weights. Every training token counts against $B$, including tokens spent on look-ahead probes and work discarded by a rollback, so a controller cannot buy extra training. The controller sees only an agent-visible validation split; the test split is read only by an external scorer after training.
+
+\subsection{Harness}
+Each run starts from a \emph{transferred} recipe: the nanoGPT GPT-2 recipe tuned for a 10B-token run at 0.5M tokens per step~\citep{karpathy2022nanogpt}, \ie AdamW~\citep{loshchilov2019adamw} with peak LR $6\times10^{-4}$, $(\beta_1,\beta_2)=(0.9,0.95)$, weight decay 0.1, gradient clipping 1.0, 200 warmup steps, and a decay over the last 10\% to $0.1\times$ the peak. Our runs use 32K tokens per step and a horizon about 33$\times$ shorter, so this recipe is deliberately mis-matched, as happens when a recipe is reused at a new budget. Training uses bf16 autocast and \texttt{torch.compile} on a single GPU (A100 or H200). At each decision point the harness (1) evaluates on the validation split, (2) snapshots the weights (the last three snapshots also keep optimizer state for rollback), (3) builds a text state report, (4) calls the controller and (5) applies its operations through a single function, \texttt{apply\_ops}, shared by every controller. \Algref{alg:loop} summarizes the loop.
+
+\begin{algorithm}[t]
+\caption{Compute-accounted in-run control.}
+\label{alg:loop}
+\begin{algorithmic}[1]
+\State $\theta \gets$ init; recipe $r \gets r_{\text{transfer}}$; tokens $n \gets 0$; memory $M \gets \emptyset$
+\For{each decision point $p_k$}
+    \State train with recipe $r$ until $n = p_k B$ \hfill\rightcomment{every token counts}
+    \State $s \gets$ \textsc{Report}(val loss, curves, update/weight ratios, snapshots, $r$, $M$)
+    \State $(\text{ops}, \text{tool calls}) \gets$ \textsc{Controller}$(s)$
+    \State run tool calls; add probe tokens to $n$ \hfill\rightcomment{branch probes are charged}
+    \State $r, \theta \gets$ \textsc{ApplyOps}$(r, \theta, \text{ops})$; append hypothesis and results to $M$
+\EndFor
+\State \Return final weights chosen by \texttt{set\_final\_weights} (last, EMA, or snapshot average)
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{The agent}
+\label{sec:agent}
+The agent is \claude called through the Claude Code CLI (\texttt{claude -p --output-format json}). Every decision is a live call: no decision is replayed, no trajectory is selected among samples, and no run is repeated because of its outcome. \Tabref{tab:agent} lists the design along four axes. The design was developed over 19 iterations on the original task (\appref{app:history}); we then froze it (commit 89febca) and did not change it for the new tasks.
+
+\begin{table}[t]
+\centering
+\small
+\caption{The frozen agent design. The same design is used on every task; only factual task strings (model, data, budget, horizon ratio, probe cost) change.}
+\label{tab:agent}
+\begin{tabular}{@{}lp{0.78\linewidth}@{}}
+\toprule
+\textbf{Axis} & \textbf{Design} \\
+\midrule
+Information & Task setup and the transferred-recipe context; validation history; smoothed training curve; gradient-norm and clip statistics; update/weight ratios of five tensors; the agent's memory of its own hypotheses, actions and tool results; a \textsc{Prior Evidence} block with a full-budget WSD peak-LR table and a \textsc{Cooldown Optimizer Evidence} paragraph (\secref{sec:info}). \\
+Tools & \texttt{branch\_probe}: up to two configurations, 20--300 steps each, from the current state on the same upcoming data, tokens charged (unavailable below 8\% of the budget); \texttt{ema\_eval} and \texttt{avg\_eval}: free forward-only evaluations. \\
+Actions & \texttt{set\_lr} (increases ramp over 300 steps), \texttt{start\_decay} (time, shape, floor), \texttt{set\_wd}, \texttt{set\_clip}, \texttt{set\_batch}, \texttt{set\_beta2}, \texttt{rollback}, \texttt{set\_final\_weights} (last, EMA with $\beta\in\{0.98,0.99,0.995\}$, or snapshot average); any list of these is a compound action. \\
+Cadence & 11 decisions: step 0 (only \texttt{set\_lr} applies, setting the warmup target), every 10\% of the budget, and one finalization decision after the last step (only \texttt{set\_final\_weights} applies), with free EMA and averaging evaluations shown. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Tasks}
+\Tabref{tab:tasks} lists the tasks. \gptfw is the development task. The three new tasks change the architecture (\llamafw: RoPE, RMSNorm, SwiGLU, QK-norm, no biases, untied embeddings), the corpus (\gptedu: FineWeb-Edu sample-10BT~\citep{penedo2024fineweb}), and the training regime (\gptcode: continued pretraining of the released 124M GPT-2~\citep{radford2019gpt2} on codeparrot-clean Python, with test data from the separate codeparrot-clean-valid file). Training windows are drawn by a counter-based generator keyed on (seed, step), so a given seed sees the same data order in every arm. We had also defined a GPT-2 medium task (200M tokens), but could not run it because most GPU nodes of our cluster were down during the study.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Tasks. All runs start from the same transferred recipe. \gptfw was used to develop the agent; the other three were used only after the design was frozen. Seeds are paired across arms; tuning seeds are disjoint from evaluation seeds.}
+\label{tab:tasks}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llllcc@{}}
+\toprule
+\textbf{Task} & \textbf{Model} & \textbf{Data} & \textbf{Regime} & \textbf{Tokens / run} & \textbf{Eval / tuning seeds} \\
+\midrule
+\gptfw & GPT-2 small, 124M & FineWeb-10B & from scratch & 300M & 0--5 / 100--103 \\
+\llamafw & Llama-style, 162M & FineWeb-10B & from scratch & 300M & 0--3 / 100--101 \\
+\gptedu & GPT-2 small, 124M & FineWeb-Edu & from scratch & 300M & 0--3 / 100--101 \\
+\gptcode & GPT-2 small, 124M (pretrained) & codeparrot-clean (Python) & continued pretraining & 100M & 0--3 / 100--101 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Baselines and controls}
+\para{\frozen.} The same harness and transferred recipe, with every decision set to ``continue''. The difference to the agent measures what in-run decisions recover from a mis-transferred recipe.
+
+\para{\static (tuned).} A full-budget sweep of AdamW-WSD with linear decay to zero over the last 40\% of the budget. On \gptfw the peak LR grid is $\{1.0, 1.5, 2.0\}\times10^{-3}$ on all six evaluation seeds. On the new tasks we use a three-point grid on the tuning seeds (\llamafw $\{1,2,4\}\times10^{-3}$, \gptedu $\{1,2,3\}\times10^{-3}$, \gptcode $\{10^{-4}, 3\times10^{-4}, 10^{-3}\}$) plus a cosine schedule at the best WSD LR. When the best LR sat at a grid edge we added one point; both added points (\gptcode $2\times10^{-3}$, \llamafw $5\times10^{-4}$) were worse, so the optima are bracketed. The pre-declared best static arm, chosen on tuning-seed validation loss, is WSD $2\times10^{-3}$ (\gptfw, \gptedu), WSD $10^{-3}$ (\llamafw), and cosine $10^{-3}$ (\gptcode).
+
+\para{\rulectl and \randctl.} A rule controller (plateau $\Rightarrow$ LR$\times0.7$; spike $\Rightarrow$ rollback and LR$\times0.5$; decay at 60\%; EMA if better) and a controller that takes a random action with probability 0.5, both on the transferred start and the same action space. On \gptfw they have one seed.
+
+\para{\scripted.} The modal final recipe of the tuned agent on that task, replayed as a fixed schedule through the same \texttt{apply\_ops} with no LLM call. The rule is pre-declared: the modal step-0 LR, the modal decay, every other operation issued on at least half of the seeds (at its modal value and point), and the modal final-weights choice. \Tabref{tab:recipe} lists the resulting recipes. The difference between the agent and \scripted measures what the agent's in-run, seed-specific decisions add beyond its recipe.
+
+\begin{table}[t]
+\centering
+\small
+\caption{\scripted recipes, derived from the tuned agent's decision logs by a pre-declared modal rule. All use wd 0.1, clip 1.0, linear decay from 60\% of the budget to 0, and the last weights.}
+\label{tab:recipe}
+\begin{tabular}{@{}lll@{}}
+\toprule
+\textbf{Task} & \textbf{Peak LR} & \textbf{Operations at 60\% of the budget} \\
+\midrule
+\gptfw & $2\times10^{-3}$ & $\beta_2$ 0.95$\to$0.99, batch $\times2$ \\
+\llamafw & $1.2\times10^{-3}$ & $\beta_2$ 0.95$\to$0.99, batch $\times2$ \\
+\gptedu & $2\times10^{-3}$ & $\beta_2$ 0.95$\to$0.99, batch $\times2$ \\
+\gptcode & $8\times10^{-4}$ & $\beta_2$ 0.95$\to$0.99 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{What the agent knows: two information variants}
+\label{sec:info}
+The agent's prompt contains two blocks of evidence from tuning seeds that are disjoint from the evaluation seeds. The first is a full-budget WSD peak-LR table. The second is a paired \emph{cooldown screen}: from the 60\% state of a tuning run at the best static LR, we branch five continuations that differ only in one operation applied at the branch point (C0 none, C1 wd 0.2, C2 wd 0, C3 $\beta_2$ 0.95$\to$0.99, C4 batch $\times2$) and report the paired loss gains over C0 for every candidate, including the losers. The paragraph recommends no action. \Tabref{tab:screen} shows the screens.
+
+On each new task we run two variants. \tuned sees that task's own LR table and cooldown screen; it therefore has access to the same tuning runs that selected the static baseline. \transfer sees only the \gptfw tables, labelled ``FROM A DIFFERENT TASK'', and has no access to any tuning result of the new task. On \gptfw itself the analogue of \transfer is \notable: the frozen design with no full-budget table at all, which sees only an archived 6.5M-token pilot sweep.
+
+\subsection{Metrics and statistics}
+The primary metric is the test loss (nats per token) of the final weights on the first 4.19M tokens of each task's report-only split. For \gptfw the external scorer also evaluates the six main-study checkpoints on its own private slice; we report its numbers where noted, and they are authoritative for that task. All decisions and all selections use the validation split only. We report paired gains (reference minus agent, so positive means the agent is better) with 95\% $t$-intervals over seeds and the number of seeds on which the agent is better. Across the study we never rerun a run because of its loss; infrastructure failures (preemptions, node failures) were resubmitted, and every scored run is the single completed run of its arm and seed.

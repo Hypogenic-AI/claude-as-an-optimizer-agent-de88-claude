@@ -116,11 +116,18 @@ class Claude:
     def __init__(self, args):
         self.model = args.model
         self.variant = args.variant
+        # generalization study (src/tasks.py): factual task strings; "gpt2_fineweb" (default) = every legacy string unchanged
+        import tasks as _tasks
+        self.task = _tasks.get(getattr(args, "task", "gpt2_fineweb") or "gpt2_fineweb")
+        self.legacy_task = self.task["name"] == "gpt2_fineweb"
         self.tools_on = self.variant not in ("notools",)
         self.memory_on = self.variant not in ("stateless",)
         self.pilot_on = False  # 6.5M-token pilot table from attempt 1 is not representative at 300M; disabled
         self.memory = []
-        self.calls_log = os.path.join(ROOT, "results/agent_raw", f"{args.arm}_{args.arch}_s{args.seed}.jsonl")
+        # generalization study: runs with out_dir != results keep their raw CLI logs under <out_dir>/agent_raw (legacy path otherwise)
+        od = getattr(args, "out_dir", "results") or "results"
+        raw_dir = os.path.join(ROOT, "results/agent_raw") if od == "results" else os.path.join(ROOT, od, "agent_raw")
+        self.calls_log = os.path.join(raw_dir, f"{args.arm}_{args.arch}_s{args.seed}.jsonl")
         os.makedirs(os.path.dirname(self.calls_log), exist_ok=True)
         if os.path.exists(self.calls_log):
             os.remove(self.calls_log)
@@ -210,17 +217,29 @@ class Claude:
         summ = [dict(peak_lr=x["peak_lr"], n=x["n"], mean=x["mean_final_val"], sd=x["sd_final_val"], min=x["min_final_val"],
                      max=x["max_final_val"], n_diverged=x["n_diverged"]) for x in tab["summary"]]
         seeds = sorted({r["seed"] for r in rows})
+        src = tab.get("task", "gpt2_fineweb")  # tables written before the generalization study carry no task key (= gpt2_fineweb)
+        if src == self.task["name"] and self.legacy_task:
+            same = "same model, data, batch and 300M-token budget"
+        elif src == self.task["name"]:
+            same = f"same model, data, batch and {self.task['budget_text']}-token budget"
+        else:  # transfer setting: evidence from a DIFFERENT task, labelled as such
+            import tasks as _tasks
+            same = (f"FROM A DIFFERENT TASK: {_tasks.get(src)['label']}; NOT this run's model/data/budget; same batch of 32 x 1024 "
+                    "tokens per step")
+        self.prior_v3_source = src
         return (
             "(b) Full-budget AdamW-WSD peak-LR sweep (constant peak LR after the 200-step warmup, then linear decay to 0 from 60% of "
-            "the budget, i.e. over the last 40%; same model, data, batch and 300M-token budget; wd 0.1, clip 1.0, final weights = "
+            f"the budget, i.e. over the last 40%; {same}; wd 0.1, clip 1.0, final weights = "
             f"last weights), separate tuning seeds {seeds[0]}-{seeds[-1]}, not this run. Final validation loss per run:\n"
             + json.dumps(rows) + "\n"
             "Per peak LR (sd = sample standard deviation across seeds; n_diverged = runs whose final loss exceeded 5):\n"
             + json.dumps(summ) + "\n"
             "OBJECTIVE: This run is scored together with other seeds by the mean final held-out loss across seeds. There is no "
             "penalty for variance itself. Choose what minimises expected final loss.\n"
-            "FIELD NOTE (from these tuning runs): In these runs mid-run training loss was lower at lower peak LR; the higher-LR runs "
-            "gained only during the decay. Mid-run loss-curve comparisons between peak LRs are therefore biased toward lower LR.\n")
+            + tab.get("field_note",
+                      "FIELD NOTE (from these tuning runs): In these runs mid-run training loss was lower at lower peak LR; the higher-LR runs "
+                      "gained only during the decay. Mid-run loss-curve comparisons between peak LRs are therefore biased toward lower LR.")
+            + "\n")
 
     def _cooldown_opt_text(self):
         """Iteration 19: neutral evidence paragraph built from results/tuning/prior_table_v5.json (`cooldown_opt_paired`, written by
@@ -235,11 +254,21 @@ class Claude:
                              gain_last_weights=dict(per_seed=r["last"]["per_seed_gain"], mean=r["last"]["mean_gain"], sd=r["last"]["sd_gain"]),
                              gain_ema_0_99=dict(per_seed=r["ema_0.99"]["per_seed_gain"], mean=r["ema_0.99"]["mean_gain"], sd=r["ema_0.99"]["sd_gain"])))
         seeds = sorted(int(s) for s in co["c0"])
+        tab = json.load(open(p))
+        src = tab.get("task", "gpt2_fineweb")
+        self.cooldown_source = src
+        lr_txt = tab.get("screen_peak_lr_text", "2e-3")
+        if src == self.task["name"]:
+            where = f"COOLDOWN OPTIMIZER EVIDENCE (tuning seeds {seeds[0]}-{seeds[-1]}, not from this run): on separate tuning seeds, a static "
+        else:  # transfer setting: evidence from a DIFFERENT task, labelled as such
+            import tasks as _tasks
+            where = (f"COOLDOWN OPTIMIZER EVIDENCE FROM A DIFFERENT TASK ({_tasks.get(src)['label']}; NOT this run's model/data/budget; "
+                     f"tuning seeds {seeds[0]}-{seeds[-1]}): on separate tuning seeds of that task, a static ")
         return (
-            f"COOLDOWN OPTIMIZER EVIDENCE (tuning seeds {seeds[0]}-{seeds[-1]}, not from this run): on separate tuning seeds, a static "
-            "run (peak LR 2e-3 after the 200-step warmup, wd 0.1, AdamW beta2 0.95, clip 1.0, 32 seqs x 1024 tokens per step) was "
+            where +
+            f"run (peak LR {lr_txt} after the 200-step warmup, wd 0.1, AdamW beta2 0.95, clip 1.0, 32 seqs x 1024 tokens per step) was "
             "trained to 60% of the budget and its full state (weights, optimizer state, EMAs) saved. Every branch below resumed that "
-            "identical state, used the same linear decay of the LR from 2e-3 to 0 over the last 40% of the budget, and differed only "
+            f"identical state, used the same linear decay of the LR from {lr_txt} to 0 over the last 40% of the budget, and differed only "
             "in the op(s) applied at the 60% point; these ops are ordinary actions available at a decision point. gain = final "
             "validation loss of the no-op branch C0 minus that of the candidate on the same seed (positive = lower loss than C0), for "
             "the last weights and for the EMA with beta 0.99; per-seed values, mean, sample sd and n (fewer seeds = screened out "
@@ -277,8 +306,9 @@ class Claude:
         return (
             "PRIOR EVIDENCE (not from this run; use your own judgement on how much weight it deserves):\n"
             "(a) The transferred peak LR 6e-4 was tuned for ~0.5M tokens/step over ~10B tokens. This run uses 32K tokens/step "
-            "(16x smaller batch) and a ~33x shorter horizon. Common small-batch practice for 124M-parameter AdamW models trained "
-            "for a few hundred million tokens uses peak LRs of roughly 1e-3 to 3e-3; the right value for this run is not known.\n"
+            f"(16x smaller batch) and a {self.task['horizon_ratio_text']}. "
+            + (self.task["lr_practice_text"] or "Common small-batch practice for 124M-parameter AdamW models trained "
+               "for a few hundred million tokens uses peak LRs of roughly 1e-3 to 3e-3; the right value for this run is not known.") + "\n"
             + para_b +
             "(c) Mechanics: " + mech + setlr +
             "(the constant phase then runs at the new value, and any planned decay starts from it). start_decay's min_lr_ratio may be "
@@ -347,6 +377,26 @@ class Claude:
             "  - \"continue\" (an empty ops list) is a valid choice if you judge that neither helps."
         )
 
+    def _task_doc(self, doc):
+        """the probe-cost example ("2 configs x 150 steps = 9.8M tokens = 3.3% of budget") restated for the task's budget"""
+        if self.legacy_task:
+            return doc
+        pct = 100 * 2 * 150 * 32768 / self.task["budget_tokens"]
+        return doc.replace("= 3.3% of budget", f"= {pct:.1f}% of budget")
+
+    def _setup_text(self, rep):
+        if self.legacy_task:
+            return ("SETUP: model " + ("GPT-2 small (124M, LayerNorm/GELU)" if "gpt2" in rep.get("arch", "gpt2") else "Llama-style 124M (RoPE/RMSNorm/SwiGLU/QK-norm)") +
+                    ", FineWeb, context 1024, 32 seqs x 1024 tokens per step, AdamW(beta1=0.9), bf16. Budget = 9156 steps worth of tokens (300M). "
+                    "Warmup is 200 steps. The schedule is warmup -> constant peak LR -> decay (from decay_start, as a fraction of total budget) to "
+                    "min_lr_ratio*peak at the end of the budget.")
+        t = self.task
+        model = t["model_text"] or "GPT-2 small (124M, LayerNorm/GELU)"
+        return ("SETUP: model " + model + f", {t['data_text']}, context 1024, 32 seqs x 1024 tokens per step, AdamW(beta1=0.9), bf16. "
+                f"Budget = {t['budget_steps']} steps worth of tokens ({t['budget_text']}). "
+                f"Warmup is {t['warmup']} steps. The schedule is warmup -> constant peak LR -> decay (from decay_start, as a fraction of total budget) to "
+                "min_lr_ratio*peak at the end of the budget.")
+
     def _prompt(self, rep, tool_results=None):
         rep = dict(rep)
         fr = rep.pop("final_review", None)
@@ -356,12 +406,10 @@ class Claude:
             "decisions a careful practitioner would make. Objective: the LOWEST POSSIBLE held-out loss at the END of a fixed token "
             "budget (every token processed counts, including probes and work discarded by rollbacks). You will be called at "
             f"{self._schedule_text()}.",
-            "SETUP: model " + ("GPT-2 small (124M, LayerNorm/GELU)" if "gpt2" in rep.get("arch", "gpt2") else "Llama-style 124M (RoPE/RMSNorm/SwiGLU/QK-norm)") +
-            ", FineWeb, context 1024, 32 seqs x 1024 tokens per step, AdamW(beta1=0.9), bf16. Budget = 9156 steps worth of tokens (300M). "
-            "Warmup is 200 steps. The schedule is warmup -> constant peak LR -> decay (from decay_start, as a fraction of total budget) to "
-            "min_lr_ratio*peak at the end of the budget.",
+            self._setup_text(rep),
             "IMPORTANT CONTEXT: the starting recipe was TRANSFERRED from a much longer run at a different budget (the standard nanoGPT GPT-2 "
-            "124M recipe for ~10B tokens at 0.5M tokens/step: peak LR 6e-4, wd 0.1, decay only in the last 10%). It was not tuned for this 300M-token, "
+            "124M recipe for ~10B tokens at 0.5M tokens/step: peak LR 6e-4, wd 0.1, decay only in the last 10%). It was not tuned for this "
+            f"{self.task['budget_text']}-token, "
             "32K-tokens/step budget and may be miscalibrated (LR, decay timing/length, weight decay, final-weight choice). Leaving it unchanged is itself a decision with consequences; so is changing it. Choose whatever you "
             "expect to give the lowest final loss. You may change things at any decision point, and you can revisit later.",
             actions_doc,
@@ -369,7 +417,7 @@ class Claude:
             "attributed in the validation history; combining several ops in one decision is also allowed.",
         ]
         if self.tools_on and tool_results is None:
-            parts.append(TOOLS_DOC_NOPROBE if self._probe_blocked(rep) else TOOLS_DOC)
+            parts.append(self._task_doc(TOOLS_DOC_NOPROBE if self._probe_blocked(rep) else TOOLS_DOC))
         if self._probe_blocked(rep):
             parts.append(self._probe_availability_text())
         if self.lr_prior_on:

@@ -1,0 +1,141 @@
+{
+ "task": "llama_fineweb",
+ "source_arm": "claude_tuned",
+ "seeds": [
+  0,
+  1,
+  2,
+  3
+ ],
+ "recipe": {
+  "peak_lr": 0.0012,
+  "wd": 0.1,
+  "clip": 1.0,
+  "decay_start": 0.6,
+  "decay_shape": "linear",
+  "min_lr_ratio": 0.0
+ },
+ "scheduled_ops": {
+  "0.6": [
+   {
+    "op": "set_beta2",
+    "beta2": 0.99
+   },
+   {
+    "op": "set_batch",
+    "batch_mult": 2
+   }
+  ]
+ },
+ "per_seed": [
+  {
+   "seed": 0,
+   "peak0": 0.0012,
+   "decay": [
+    0.6,
+    "linear",
+    0.0
+   ],
+   "events": [
+    [
+     "set_beta2",
+     0.6,
+     0.99
+    ],
+    [
+     "set_batch",
+     0.6,
+     2
+    ]
+   ],
+   "final_mode": [
+    "last",
+    null
+   ],
+   "rollbacks": 0,
+   "probe_decisions": 0
+  },
+  {
+   "seed": 1,
+   "peak0": 0.0012,
+   "decay": [
+    0.6,
+    "linear",
+    0.0
+   ],
+   "events": [
+    [
+     "set_beta2",
+     0.2001,
+     0.99
+    ],
+    [
+     "set_batch",
+     0.6,
+     2
+    ]
+   ],
+   "final_mode": [
+    "last",
+    null
+   ],
+   "rollbacks": 0,
+   "probe_decisions": 0
+  },
+  {
+   "seed": 2,
+   "peak0": 0.001,
+   "decay": [
+    0.6,
+    "linear",
+    0.0
+   ],
+   "events": [
+    [
+     "set_beta2",
+     0.6,
+     0.99
+    ],
+    [
+     "set_batch",
+     0.6,
+     2
+    ]
+   ],
+   "final_mode": [
+    "last",
+    null
+   ],
+   "rollbacks": 0,
+   "probe_decisions": 0
+  },
+  {
+   "seed": 3,
+   "peak0": 0.001,
+   "decay": [
+    0.6,
+    "linear",
+    0.0
+   ],
+   "events": [
+    [
+     "set_beta2",
+     0.6,
+     0.99
+    ],
+    [
+     "set_batch",
+     0.6,
+     2
+    ]
+   ],
+   "final_mode": [
+    "last",
+    null
+   ],
+   "rollbacks": 0,
+   "probe_decisions": 0
+  }
+ ],
+ "rule": "Modal final recipe of an agent arm, as a scripted schedule (pre-declared rule):\n    - start recipe: modal step-0 peak LR (else the transferred one), modal final (decay_start, shape, min_lr_ratio) when every\n      start_decay was issued for a future point (otherwise the 'now' decay point is scheduled as an op), wd/clip as transferred;\n    - every other recipe op (set_lr after step 0, set_beta2, set_batch, set_wd, set_clip, start_decay 'now'): included iff at least\n      half of the seeds issued it; value = modal value; progress point = modal decision point among those seeds (tie -> earliest);\n    - final weights: modal final_mode (mode, beta). Probes and rollbacks cannot be scripted and are only counted."
+}

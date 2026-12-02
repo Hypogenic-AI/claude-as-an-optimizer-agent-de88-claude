@@ -1,0 +1,97 @@
+\section{Development history on \gptfw}
+\label{app:history}
+
+We developed the agent design on \gptfw over 19 iterations. Every iteration changed one agent-side component, behind a flag that leaves the prompt byte-identical when off, and was evaluated with a pre-declared acceptance rule on validation loss. Non-agent checkpoints were md5-checked before and after every agent rerun. \Tabref{tab:history} lists the live \claude iterations that matter for the comparison with the tuned static schedule (introduced in iteration 12). Earlier iterations (1--8, with a smaller Claude model) established the decision at the start of training, removed probes before 8\% of the budget, fixed an update/weight-ratio field that had always reported zero, and added the end-of-budget finalization decision.
+
+\begin{table}[h]
+\centering
+\caption{Information, not actions, moved the agent past the tuned static schedule on \gptfw. Validation-split paired gains over the best static schedule (WSD $2\times10^{-3}$) and over \frozen, 6 seeds, live \claude at every decision. The action space is the same in every row.}
+\label{tab:history}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llccc@{}}
+\toprule
+\textbf{Iteration} & \textbf{Information added} & \textbf{vs.\ best static} & \textbf{vs.\ \frozen} & \textbf{Non-default} \\
+\midrule
+11 & LR prior from a 6.5M-token pilot sweep; first decision at 3\% & $-$0.0183 \pmci{$-$0.039}{+0.003} 1/6 & +0.0336 & 18/66 \\
+17 & decision at step 0; full-budget LR table from tuning seeds & $-$0.0014 \pmci{$-$0.022}{+0.019} 3/6 & +0.0505 & 18/66 \\
+19 & + paired cooldown-optimizer screen (\tabref{tab:screen}) & \textbf{+0.0448} \pmci{+0.029}{+0.060} 6/6 & \textbf{+0.0967} & 26/66 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+In iteration 11 the agent chose peak LRs of 1.0--1.5$\times10^{-3}$, following the pilot sweep in which lower LRs won; at the full budget these were the worst or middling static LRs. In iteration 17 all six seeds chose $2\times10^{-3}$ at step 0 and a linear decay from 60\% to zero at 10\%, so the realised LR schedule was identical to the static one at every one of the 9156 steps; the only systematic difference was an EMA finalization worth about 0.003 nats, and per-seed differences of $\pm0.03$ reflected a bimodal run-to-run spread of the $2\times10^{-3}$ static recipe. In iteration 19 all six seeds applied $\beta_2$ 0.99 at the 60\% decision, where the screen had measured it, and four also doubled the batch. Iteration 19 is the frozen design used in the main text.
+
+\section{Per-seed test losses}
+\label{app:perseed}
+
+\begin{table}[h]
+\centering
+\caption{Per-seed held-out test loss for the main arms. Seeds are paired across arms within a task (same initialization and data order). The best static arm is the pre-declared one (\tabref{tab:main}).}
+\label{tab:perseed}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+\textbf{Task} & \textbf{Arm} & s0 & s1 & s2 & s3 & s4 & s5 \\
+\midrule
+\multirow{5}{*}{\gptfw} & \tuned & 3.8253 & 3.8281 & 3.7912 & 3.7936 & 3.8063 & 3.8009 \\
+ & \scripted & 3.8040 & 3.8276 & 3.7948 & 3.8168 & 3.7961 & 3.8274 \\
+ & \notable & 3.8657 & 3.8602 & 3.8570 & 3.8639 & 3.8779 & 3.8731 \\
+ & Best \static & 3.8439 & 3.8783 & 3.8381 & 3.8467 & 3.8630 & 3.8365 \\
+ & \frozen & 3.9013 & 3.8979 & 3.9021 & 3.9035 & 3.9065 & 3.9057 \\
+\midrule
+\multirow{5}{*}{\llamafw} & \tuned & 3.7290 & 3.7193 & 3.7304 & 3.7308 & -- & -- \\
+ & \scripted & 3.7295 & 3.7266 & 3.7270 & 3.7313 & -- & -- \\
+ & \transfer & 3.7266 & 3.7270 & 3.7340 & 3.7325 & -- & -- \\
+ & Best \static & 3.7822 & 3.7826 & 3.7791 & 3.7817 & -- & -- \\
+ & \frozen & 3.8246 & 3.8218 & 3.8230 & 3.8190 & -- & -- \\
+\midrule
+\multirow{5}{*}{\gptedu} & \tuned & 3.5744 & 3.5681 & 3.5717 & 3.5705 & -- & -- \\
+ & \scripted & 3.5689 & 3.5714 & 3.5712 & 3.5729 & -- & -- \\
+ & \transfer & 3.5710 & 3.5757 & 3.5701 & 3.5745 & -- & -- \\
+ & Best \static & 3.6310 & 3.6351 & 3.6275 & 3.6286 & -- & -- \\
+ & \frozen & 3.6940 & 3.6966 & 3.6977 & 3.6940 & -- & -- \\
+\midrule
+\multirow{5}{*}{\gptcode} & \tuned & 1.0709 & 1.0680 & 1.0681 & 1.0681 & -- & -- \\
+ & \scripted & 1.0707 & 1.0706 & 1.0678 & 1.0698 & -- & -- \\
+ & \transfer & 1.0699 & 1.0764 & 1.0729 & 1.0724 & -- & -- \\
+ & Best \static & 1.0849 & 1.0843 & 1.0816 & 1.0837 & -- & -- \\
+ & \frozen & 1.0977 & 1.0971 & 1.0948 & 1.0957 & -- & -- \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\section{Agent behaviour per task}
+\label{app:behavior}
+
+\begin{table}[h]
+\centering
+\caption{Agent behaviour from the decision logs. ``Non-default'' is the fraction of decisions that were not ``continue''. Cost is for all seeds of the arm. No run used \texttt{branch\_probe}, \texttt{rollback}, or an on-demand \texttt{ema\_eval}/\texttt{avg\_eval} call.}
+\label{tab:behavior}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llcp{0.55\linewidth}c@{}}
+\toprule
+\textbf{Task} & \textbf{Arm} & \textbf{Non-default} & \textbf{Typical decisions per seed} & \textbf{Calls / USD} \\
+\midrule
+\multirow{2}{*}{\gptfw} & \tuned & 0.39 & LR $2\times10^{-3}$ at step 0; decay 60\%$\to$0 set at 10\%; $\beta_2$ 0.99 at 60\% (6/6); batch $\times2$ (4/6); last weights & 66 / 9.70 \\
+ & \notable & 0.30 & LR 1.0--1.5$\times10^{-3}$; decay from 60--72\% to 0; EMA 0.99 at end; never $\beta_2$ or batch & 66 / 8.97 \\
+\midrule
+\llamafw & \tuned / \transfer & 0.39 / 0.45 & LR 1.0--1.2$\times10^{-3}$ (tuned) vs.\ $2\times10^{-3}$ (transfer); decay 60\%$\to$0; $\beta_2$ 0.99; batch $\times2$ on 8/8 & 44 / 6.40, 6.68 \\
+\gptedu & \tuned / \transfer & 0.36 / 0.39 & LR $2\times10^{-3}$; decay 60\%$\to$0; $\beta_2$ 0.99 at 60\% (8/8); batch $\times2$ on 4/4 and 2/4 & 44 / 6.51, 6.48 \\
+\gptcode & \tuned / \transfer & 0.39 / 0.50 & tuned: LR 6--8$\times10^{-4}$, $\beta_2$ 0.99. transfer: LR 3--6$\times10^{-4}$, raised mid-run to 5--10$\times10^{-4}$ on 3/4 seeds; $\beta_2$ 0.99; batch $\times2$ on 3/4 & 44 / 6.18, 6.58 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\section{Implementation details}
+\label{app:impl}
+
+\para{Model and training.} GPT-2 small has 12 layers, 12 heads, width 768, learned positions, LayerNorm, GELU, biases and tied embeddings (vocabulary padded to 50304; 124M parameters). The Llama-style model has the same depth and width with RoPE, RMSNorm, SwiGLU, QK-norm, no biases and untied embeddings (about 162M parameters). Each step processes $32\times1024$ tokens; a 300M-token run is 9156 steps (300,023,808 tokens). Weight decay applies to 2-D parameters only. A batch doubling halves the remaining steps so that the token budget is unchanged; the LR is a function of token progress, so the per-token LR schedule is unchanged.
+
+\para{Data splits.} Decisions use 393K validation tokens; the final validation value uses about 1M tokens. The test split is disjoint from validation and is never read by any run. On \gptfw the external scorer evaluates the checkpoints on its own private slice; our own test evaluation reads the first 4.19M tokens of the report-only split for every task.
+
+\para{Prompt identity.} With the \gptfw task strings, 2048 prompts covering every flag combination are byte-identical to the frozen controller. For the new tasks only factual strings change: model description, data name, budget, horizon ratio, the LR-practice sentence (for continued pretraining), and the probe cost in percent of the budget.
+
+\para{Compute.} Runs used one A100 80GB or H200 GPU each (14--90 minutes per 300M-token run). The generalization study (three tasks, eight arms, 4 seeds, plus tuning and screens, and the \gptfw additions) took about 38 hours of wall time on a shared cluster; Slurm preemptions and node failures were resubmitted, and no run was repeated because of its loss.

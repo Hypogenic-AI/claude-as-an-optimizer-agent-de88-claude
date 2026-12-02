@@ -1,0 +1,133 @@
+{
+ "task": "llama_fineweb",
+ "rows": [
+  {
+   "peak_lr": 0.001,
+   "seed": 100,
+   "final_val_loss": 3.78209,
+   "source": "results/generalization/llama_fineweb/tuning/runs/tune_wsd_lr1.0e-3_llama_small_s100.json",
+   "train_loss_at": {
+    "30%": 4.2636,
+    "60%": 4.0993,
+    "90%": 3.7952
+   }
+  },
+  {
+   "peak_lr": 0.001,
+   "seed": 101,
+   "final_val_loss": 3.78625,
+   "source": "results/generalization/llama_fineweb/tuning/runs/tune_wsd_lr1.0e-3_llama_small_s101.json",
+   "train_loss_at": {
+    "30%": 4.3103,
+    "60%": 4.0839,
+    "90%": 3.8681
+   }
+  },
+  {
+   "peak_lr": 0.002,
+   "seed": 100,
+   "final_val_loss": 3.79085,
+   "source": "results/generalization/llama_fineweb/tuning/runs/tune_wsd_lr2.0e-3_llama_small_s100.json",
+   "train_loss_at": {
+    "30%": 4.2954,
+    "60%": 4.1531,
+    "90%": 3.8195
+   }
+  },
+  {
+   "peak_lr": 0.002,
+   "seed": 101,
+   "final_val_loss": 3.7827,
+   "source": "results/generalization/llama_fineweb/tuning/runs/tune_wsd_lr2.0e-3_llama_small_s101.json",
+   "train_loss_at": {
+    "30%": 4.3403,
+    "60%": 4.1298,
+    "90%": 3.8831
+   }
+  },
+  {
+   "peak_lr": 0.004,
+   "seed": 100,
+   "final_val_loss": 3.82341,
+   "source": "results/generalization/llama_fineweb/tuning/runs/tune_wsd_lr4.0e-3_llama_small_s100.json",
+   "train_loss_at": {
+    "30%": 4.3729,
+    "60%": 4.2585,
+    "90%": 3.8897
+   }
+  },
+  {
+   "peak_lr": 0.004,
+   "seed": 101,
+   "final_val_loss": 3.82763,
+   "source": "results/generalization/llama_fineweb/tuning/runs/tune_wsd_lr4.0e-3_llama_small_s101.json",
+   "train_loss_at": {
+    "30%": 4.4728,
+    "60%": 4.245,
+    "90%": 3.9647
+   }
+  }
+ ],
+ "summary": [
+  {
+   "peak_lr": 0.001,
+   "n": 2,
+   "seeds": [
+    100,
+    101
+   ],
+   "mean_final_val": 3.7842,
+   "sd_final_val": 0.0029,
+   "min_final_val": 3.7821,
+   "max_final_val": 3.7862,
+   "n_diverged": 0,
+   "mean_train_loss_smoothed50_at": {
+    "30%": 4.287,
+    "60%": 4.0916,
+    "90%": 3.8316
+   }
+  },
+  {
+   "peak_lr": 0.002,
+   "n": 2,
+   "seeds": [
+    100,
+    101
+   ],
+   "mean_final_val": 3.7868,
+   "sd_final_val": 0.0058,
+   "min_final_val": 3.7827,
+   "max_final_val": 3.7908,
+   "n_diverged": 0,
+   "mean_train_loss_smoothed50_at": {
+    "30%": 4.3178,
+    "60%": 4.1415,
+    "90%": 3.8513
+   }
+  },
+  {
+   "peak_lr": 0.004,
+   "n": 2,
+   "seeds": [
+    100,
+    101
+   ],
+   "mean_final_val": 3.8255,
+   "sd_final_val": 0.003,
+   "min_final_val": 3.8234,
+   "max_final_val": 3.8276,
+   "n_diverged": 0,
+   "mean_train_loss_smoothed50_at": {
+    "30%": 4.4229,
+    "60%": 4.2517,
+    "90%": 3.9272
+   }
+  }
+ ],
+ "seeds": [
+  100,
+  101
+ ],
+ "field_note": "FIELD NOTE (from these tuning runs): mean 50-step-smoothed training loss at 30%/60%/90% of the budget by peak LR: {\"0.001\": {\"30%\": 4.287, \"60%\": 4.0916, \"90%\": 3.8316}, \"0.002\": {\"30%\": 4.3178, \"60%\": 4.1415, \"90%\": 3.8513}, \"0.004\": {\"30%\": 4.4229, \"60%\": 4.2517, \"90%\": 3.9272}}; the lowest mean final validation loss was at peak LR 0.001.",
+ "note": "llama_fineweb: tuning seeds [100, 101] only; final val_loss on the task's agent validation split; static WSD recipe (warmup 200, constant, linear decay over the last 40% to 0, wd 0.1, clip 1.0); never on evaluation seeds"
+}

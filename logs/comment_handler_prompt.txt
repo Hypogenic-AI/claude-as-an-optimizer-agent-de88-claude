@@ -5,116 +5,25 @@ You are working on an existing research project. The user has provided feedback 
                               USER FEEDBACK / DIRECTIONS
 ═══════════════════════════════════════════════════════════════════════════════════════════════
 
-# AutoResearch Proposal
+Generalization study (run after AutoResearch, before the paper). Do not change the GPT-2 small / FineWeb AutoResearch results.
 
-## Target
-Experiment-stage modification only.
+1. Freeze the final agent design: use the agent exactly as it is at the current workspace checkpoint (the AutoResearch best): same prompt, information, memory, tools, actions, decision cadence and compute accounting. Do not tune the agent for the new tasks. Document the frozen design and its commit in REPORT.md.
 
-## Previous attempts from this node
-**Attempt 1** (child 91ee73f) was REJECTED. Its scores were identical to the parent's:
-- `gain_over_best_static` −0.0011 (target 0.003; still the bottleneck);
-- `gain_over_frozen` +0.050;
-- nondefault 0.273;
-- budget ratio 1.0.
+2. For every new task use the same protocol as the main study: every agent decision is a live Claude call (no replay, no selection across sampled trajectories); paired seeds (at least 4); arms claude_agent, frozen_agent, rule_based, random_controller, all starting from the same transferred recipe; and a STRONG static baseline tuned at the full budget (a peak-LR sweep of at least 3 values for AdamW-WSD plus AdamW-cosine at its best LR; add Muon if it fits). The tuning sweep must use seeds disjoint from the evaluation seeds and choose by validation loss. Report the test loss of every arm.
 
-**What attempt 1 proposed.** Paired cooldown-*shape* branches, taken from identical 60% states of static 2e-3 on tuning seeds 100–103, followed by a cooldown-evidence prompt block and a live agent rerun, guarded by a go/no-go gate.
+3. Tasks:
+   a. Modern architecture: a Llama-style decoder at about GPT-2-small size (RoPE, RMSNorm, SwiGLU, no biases), FineWeb, 300M tokens.
+   b. Different data: GPT-2 small on a different corpus (e.g. FineWeb-Edu, or a code corpus), 300M tokens.
+   c. Larger scale, if compute allows: GPT-2 medium (~350M) or a Llama-style model of similar size, with a budget that fits (fewer seeds are acceptable; state it).
+   d. Post-training: continued pretraining or SFT of a pretrained small BASE LM (e.g. GPT-2 124M or Qwen2.5-0.5B base) on a domain or instruction dataset, scored by held-out loss on that dataset (and a task metric if cheap). Training must clearly improve over the starting model.
 
-**What it found (whiteboard T50/T53).**
-- **The gate said NO-GO.** Linear-to-0, which is the static recipe, is the best shape:
-  - sqrt is worse by +0.0051 (EMA 0.99) and +0.0024 (last weights);
-  - cosine is worse by +0.0106 and +0.0073;
-  - each result holds on 4/4 seeds.
-- **Paired branching is extremely precise.** The paired sd is ~0.0003, against ~0.025 for whole runs. Paired branching is therefore the right instrument for finding systematic gains of a few thousandths.
-- **Reusable assets.** 60% full states (weights, AdamW, EMAs, RNG) for tuning s100–103 are on disk in `results/tuning/state/`, together with the harness hooks `--save_state_at_frac` / `--init_state`.
-- **Bimodality is not seed-determined.** The same-seed linear branch flipped mode relative to the earlier full run.
+4. For every task report: mean test loss per arm; the paired gain of claude_agent over the best tuned static arm and over frozen_agent, with 95% CIs and per-seed values; the agent's non-default action fraction and action types; per-tool usage rates; Claude token and wall-clock cost. Add a cross-task summary table and an honest discussion of where the agent helps, ties or hurts.
 
-**Parent state.** The agent's realised schedule equals static 2e-3 exactly, plus an EMA 0.99 finalization (worth about +0.003 systematically). The rest of the per-seed difference is run-to-run bimodality noise. To clear the target in expectation, the agent needs a further systematic gain of at least about +0.003 in the cooldown that static does not have.
+5. Constraints: Slurm job arrays, one GPU per run (multi-GPU only if needed); decisions use validation data only; keep datasets, shards and checkpoints out of git; the file-count (inode) quota is tight, so store tokenized data as a few large .bin shards, delete caches, and keep only the checkpoints you need (delete per-run checkpoints after scoring unless a scorer reads them).
 
-## Proposed modification
-**Screen the cooldown-phase *optimizer-hyperparameter* changes that the agent can already issue at its 60% decision. Use paired branches from the existing 60% states. If one change wins clearly, give the agent that paired evidence and rerun the primary arm live.**
+6. Information confound to control. In the final GPT-2 small design the agent's prior table (`--lr_prior_v3`) comes from the static baseline's own full-budget LR sweep (tuning seeds s100-103), and the agent ties the best static recipe mainly by choosing that sweep's best LR at step 0. On each new task, run the agent in two variants: (i) no full-budget tuning table, only information from a different budget or scale (the realistic transfer setting); (ii) with a full-budget tuning table, labelled as such. Report both, and in the paper state clearly which comparisons give the agent access to the static tuning results. Also apply this distinction to the GPT-2 small result in the paper.
 
-The cooldown *shape* is settled (linear is best). The untested levers that the agent's existing action space reaches at the 60% decision are `set_wd`, `set_beta2`, `set_clip` and `set_batch`. These are applied at the moment the linear decay begins.
-
-The proposal changes information only. The action space, tools, cadence and model all stay the same.
-
-1. **Paired branch screen (tuning seeds only, `--out_dir results/tuning`, never in the manifest).**
-   - **Starting state.** Resume every branch from `results/tuning/state/cd_stable_lr2.0e-3_gpt2_small_s{100..103}_f0.6.pt` and run to the 300,023,808-token budget with a linear 0.6 → 0 decay.
-   - **How ops are applied.** Apply each candidate's ops exactly as the agent would, at the 60% decision point: use the scripted controller (`--controller scripted --scripted_ops`) on the 60% decision index, if it works together with `--init_state`. Otherwise add a tuning-only, asserted (`out_dir != "results"`) hook that applies the same op dict right after resume.
-     - Both paths must go through the same code that applies agent ops.
-     - With the hook off, the training path and the prompt must stay byte-identical.
-   - **Candidates** (first check the current wd/beta2/clip values in `src/harness.py` and state them in planning.md):
-     - C0 control: linear, no op. The existing `cd_linear` branches may be reused, but rerun one seed in the same job as a nondeterminism check.
-     - C1 `set_wd` 2× the current value (e.g. 0.2) for the cooldown.
-     - C2 `set_wd` 0 for the cooldown.
-     - C3 `set_beta2` 0.99, if the current value is 0.95. If the current value is already 0.99, use 0.95 instead.
-     - C4 (optional) `set_batch` 2× (64 seqs). This halves the remaining steps at the same tokens.
-   - **Stage A.** Run C1–C4 on seeds 100 and 101 (8 branches).
-   - **Stage B.** Run the best Stage-A candidate, and the runner-up if it is within 0.001 of the best, on seeds 102 and 103.
-   - **What to record per branch.** `vb_final` val for the last weights, EMA 0.98, EMA 0.99 and EMA 0.995.
-   - **Paired summary.** Compute paired differences against C0 (mean, sd, n), and write them to a new `cooldown_opt_paired` section via `src/make_prior_table.py` (e.g. `results/tuning/prior_table_v5.json`).
-2. **Pre-declared gate, applied before any Claude call.**
-   - **Go:** a candidate has a paired gain of **≥ +0.002 on EMA-0.99 val, positive on 4/4 seeds**.
-   - **No-go:** otherwise. Make no agent rerun and leave the parent's scored state untouched (md5-verify it). Report the full paired table as a negative result in REPORT.md and planning.md.
-     - On no-go, the reported conclusion is that the static 2e-3 WSD recipe is locally optimal along every in-run axis the agent can change at the 60% point.
-3. **If go: prompt flag `--cooldown_opt_prior <json>`** (controller; default off; prompt byte-identical when off).
-   - Add one neutral paragraph, "COOLDOWN OPTIMIZER EVIDENCE (tuning seeds 100–103, not from this run)".
-   - The paragraph lists **every** screened candidate with its paired mean, sd and n, including the losers and C0. It states that all branches share the same 60% state and the same linear decay, and that the ops are ordinary actions available at the 60% decision.
-   - Do not recommend an action and do not hard-code one. `--lr_prior_v3` and its OBJECTIVE sentence stay unchanged.
-   - Log the text in the run JSON, as is already done for the earlier priors.
-   - Then rerun `claude_agent` seeds 0–5 **live** with `claude-opus-5-5`, using the iteration-17 flags (`scripts/runs_opus_step0.txt`) plus `--cooldown_opt_prior`.
-4. **Protocol for the rerun.**
-   - All 6 seeds are primary whatever their loss: no reruns on loss, no seed selection, no replay (T18/T19). One logged infrastructure resubmit is allowed.
-   - **Before the rerun.** Verify the current agent checkpoints against `results/md5/iter17_new.md5` (T35), then archive the iteration-17 agent artifacts to `results/archive_iter17_agent/` with an md5 list.
-   - **Unchanged checkpoints.** Non-agent and tuning checkpoints must be md5-identical before and after.
-   - **After the rerun.**
-     - Run `src/schedule_diff.py` and report how the realised schedule and hyperparameters differ from static 2e-3.
-     - Extend `src/opus_live_report.py`.
-     - Rebuild `results/final_runs.json` and `results/analysis.json` with `src/build_manifest.py`.
-5. **Compute (DSI Slurm only).**
-   - Read `.claude/skills/dsi-slurm-native/SKILL.md` and follow it.
-   - All branches, smoke tests and agent runs run inside `sbatch` jobs, with logs and `job.json` under `dsi-slurm-artifacts/<JOB_ID>/`. The login node is for orchestration and reporting only.
-   - **Smoke test first.** Run a short Slurm job: resume s100 from the 60% state with the C1 op for about 100 steps. Check that the op is applied (the logged wd/beta2 changed) and that the loss continues from the saved point.
-   - **Placement and limits.** Use time limits of at least 2h (T41). Exclude j004-ds and A40/L40S. Chain the single protected-QOS slot as in `scripts/iter18_babysit.sh` (T49/T52). Each branch takes about 20–30 min.
-   - **Blockers.** If capacity blocks Stage B or the agent array, stop at the gate, leave the parent state untouched and say so explicitly. Do not switch backend.
-
-## Keep fixed
-- Do not rerun resource finding.
-- Do not modify scoring/interface.md.
-- Do not read or modify hidden scoring files.
-- Keep the research question fixed.
-- **Arms and checkpoints.**
-  - The static arms `adamw_wsd_lr{1.0,1.5,2.0}e-3` × 6 seeds stay in the manifest unchanged (T34).
-  - The frozen, rule, random and `claude_c05` arms and their checkpoints are unchanged.
-  - The `adamw_wsd_lr3.0e-3` checkpoints stay out of the manifest.
-- **Agent design.** Keep the model (`claude-opus-5-5`, live at every decision), the action space, the tools and the cadence (`--step0_decision`, 10% cadence, end-of-budget finalization, `--ema_extra_betas 0.99,0.995`), as well as `--lr_prior_v3` and `--lr_ramp_steps 300`.
-- **Budget.** Keep 300,023,808 tokens per run. Add no probes or rollbacks.
-- **Data boundaries.** No scored seed (0–5) and no held-out test data may be used to build any evidence. Tuning seeds must be ≥ 100, and their outputs stay under `results/tuning/`.
-
-## Expected artifacts to update
-- **Code:**
-  - `src/harness.py`: only if the scripted controller cannot apply ops after `--init_state`; in that case add a tuning-only, asserted hook.
-  - `src/controllers.py`: `--cooldown_opt_prior`, flag-gated, with a byte-identity check like `artifacts/prompt_diff_iter16/`.
-  - `src/make_prior_table.py`: the `cooldown_opt_paired` summary.
-- **Scripts:** run lists and sbatch for the smoke test, Stage A and Stage B under `scripts/`, plus the agent run list with the new flag if the gate says go.
-- **Tuning outputs:** `results/tuning/runs/`, `results/tuning/ckpt/` and `results/tuning/prior_table_v5.json`.
-- **If go:**
-  - `results/ckpt/claude_agent_gpt2_small_s{0..5}.pt`, with matching `results/decisions/`, `results/runs/` and `results/agent_raw/` files;
-  - `results/final_runs.json` and `results/analysis.json`;
-  - `results/opus_live_report.json` and `results/md5/*`;
-  - `results/archive_iter17_agent/`;
-  - the schedule-diff JSON.
-- **Documentation:** `planning.md` (an iteration-19 design note with the pre-declared gate and candidate list) and `REPORT.md` (the paired table either way).
-  - The report must state honestly that any gain comes from cooldown-hyperparameter evidence that a static recipe could also adopt.
-- **Slurm records:** `dsi-slurm-artifacts/<JOB_ID>/` for every job.
-
-## Success expectation
-- **`gain_over_best_static` (the bottleneck).** If the gate says go, the agent's recipe becomes static 2e-3 plus a cooldown optimizer change that is worth at least +0.002 (measured paired, 4/4 seeds), plus EMA 0.99 (about +0.003). That gives an expected systematic gain of about +0.005 or more against the best static arm, compared with about +0.003 expected (−0.001 realised) for the parent.
-  - The bimodality noise is unchanged (per-seed sd ≈ 0.02, n = 6), so crossing 0.003 becomes more likely but is not guaranteed. The scorer's held-out test result is authoritative.
-- **If the gate says no-go.** No scored artifact changes and the scores stay at the parent's values. The negative result is documented, which closes the remaining in-run axes.
-- **`gain_over_frozen`.** This should stay around +0.05, well above target.
-- **`agent_nondefault_action_fraction`.** This should stay at about 0.27 or rise slightly, if the cooldown op is issued as a separate decision at 60%.
-- **`compute_budget_ratio` and `min_token_budget`.** These are unchanged at 1.0 and 300,023,808. If C4 (larger batch) is adopted, token accounting must still be exact at the budget.
-
+7. Scripted-recipe control (required). In the final GPT-2 small design (AutoResearch best 89febca) the agent beats the LR-only static sweep by about 0.04 nats mainly by applying cooldown changes found by a tuning-seed screen (decay start 0.6, beta2 0.95 to 0.99 and, on some seeds, batch x2 at the 60% decision). The static sweep never tuned beta2 or batch. Add a `static_agent_recipe` arm, a fixed scripted schedule equal to the agent's modal final recipe applied at the same points with no LLM calls, on the same evaluation seeds. Report Claude vs this arm as the gain attributable to in-run decisions, separate from the gain from the tuned recipe. Do this first for GPT-2 small, then for every new task (using that task's own tuning-seed screen).
 
 
 ════════════════════════════════════════════════════════════════════════════════
@@ -401,20 +310,30 @@ _by comment_handler@b60a221_
 
 Slurm protected QOS: MaxJobsPU=MaxSubmitPU=1 (scontrol qos change for a 2nd task is refused), MaxWall 2h. monsoon/interactive QOS preempt only 'general', so a protected task can safely use o001 (H200). Chain the single protected slot across array tasks (scripts/iter17_babysit.sh). NeuriCo rejection reset restores only git-tracked files and can delete dsi-slurm-artifacts/: in-flight array tasks then mix with restored logs (see src/repair_iter17_logs.py).
 
-### T50 - insight [results/tuning/prior_table_v4.json, src/harness.py]
-_by comment_handler@b9837cf_
-
-Iter-18 (NO-GO): paired cooldown branches from an identical 60% state (tuning s100-103, static 2e-3) give paired sd ~0.0003 vs ~0.025 whole-run. sqrt is WORSE than linear by +0.0051 (EMA .99) / +0.0024 (last); cosine by +0.0106 / +0.0073, on 4/4 seeds. Linear-to-0 (the static recipe) is the best shape, so cooldown shape cannot beat static. Same-seed linear branch vs earlier full run flipped mode (s101 3.841 -> 3.878): bimodality is not seed-determined.
-
 ### T52 - pitfall
 _by comment_handler@b9837cf_
 
 Iter-18 cluster: general QOS barely moved (245 pending); most work ran through the single protected slot chained by scripts/iter18_babysit.sh (~20-30 min per 40%-branch on A100). Budget about 4 h of wall time for 4 stable + 12 branch runs before any agent array.
 
-### T53 - code_pattern [scripts/run_tuning_list.sbatch, src/harness.py]
+### T54 - insight [results/tuning/prior_table_v5.json, src/harness.py]
 _by comment_handler@b9837cf_
 
-Iter-18: harness --save_state_at_frac F / --init_state PATH (tuning-only, asserted) save/resume full state (weights, AdamW, all EMAs, step, hist, RNG). 60% states of tuning s100-103 (static 2e-3) are in results/tuning/state/ (3.1 GB each, git-ignored); from them, paired tests of floor, wd/clip in the cooldown, or SHORTER/later decays (decay_start > 0.6) cost ~20-30 min/branch. Smoke: scripts/smoke_state.sbatch + src/smoke_state_check.py.
+Iter-19 paired screen from the 60% states (tuning s100-103, static 2e-3, linear cooldown): set_beta2 0.99 (from 0.95) at 60% gains +0.0498 EMA-0.99 / +0.054 last weights (sd 0.0003, 4/4) -- far above bimodality. set_batch x2 +0.026/+0.036 (2 seeds), set_wd 0 +0.001, set_wd 0.2 -0.004. Same-state C0 rerun differs by <=0.0006. beta2 0.95 in the cooldown, not the schedule, drives the 'bad mode'; a static recipe could adopt beta2 0.99 too.
+
+### T55 - code_pattern [scripts/run_tuning_list.sbatch, src/harness.py]
+_by comment_handler@b9837cf_
+
+Iter-19: harness --resume_ops '<json ops>' (tuning only, with --init_state) applies agent ops via apply_ops right after resuming a 60% state; 1 CPU/12G per branch fits nodes with free GPUs but no free CPUs (MaxRSS 4.8 GB). H200 o001 branches take ~9-18 min. Submit Stage B speculatively while Stage A finishes.
+
+### T56 - insight [results/final_runs.json, src/controllers.py]
+_by comment_handler@b9837cf_
+
+Iter-19 GO (array 2348889): with --cooldown_opt_prior (paired screen table), live Opus set_beta2 0.99 at 60% on 6/6 seeds, set_batch x2 on 4/6 (unscreened combo), kept last weights. Val vs static 2e-3 +0.0448 [0.029,0.060] 6/6, vs frozen +0.097; 26/66 non-default. Caveat: beta2 is a recipe lever a static arm could adopt (static+beta2 0.99 not run).
+
+### T57 - pitfall [src/opus_live_report.py, src/schedule_diff.py]
+_by comment_handler@b9837cf_
+
+Iter-19: batch_mult 2 shortens runs to 7325-7783 steps; step-indexed tools (schedule_diff realised_lr_at, step-aligned diffs) must guard indices. opus_live_report now picks md5 lists by generation (iter19_{before,after}.md5 if present); a future agent rerun needs its own GEN lists + archive of archive_iter19 weights.
 
 --- END UNTRUSTED TIPS ---------------------------------------
 

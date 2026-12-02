@@ -1,0 +1,111 @@
+\section{Results}
+\label{sec:results}
+
+We organize the results around four questions: does the agent beat the baselines (\secref{sec:res-main}), where does the gain come from (\secref{sec:res-decomp}), what does the agent need to know (\secref{sec:res-info}), and how does it behave (\secref{sec:res-behavior}).
+
+\subsection{The agent beats tuned static schedules on all four tasks}
+\label{sec:res-main}
+
+\begin{table}[t]
+\centering
+\caption{Mean held-out test loss (nats/token; lower is better) per arm and task. Best per column in \textbf{bold}. $n$=6 seeds on \gptfw and 4 elsewhere; \rulectl and \randctl have one seed on \gptfw. On \gptfw the \transfer row is \notable (no full-budget table). Per-seed values are in \appref{app:perseed}.}
+\label{tab:loss}
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Arm} & \gptfw & \llamafw & \gptedu & \gptcode \\
+\midrule
+\tuned & \textbf{3.8076} & \textbf{3.7274} & 3.5712 & \textbf{1.0688} \\
+\transfer & 3.8663 & 3.7300 & 3.5728 & 1.0729 \\
+\scripted (no LLM) & 3.8111 & 3.7286 & \textbf{3.5711} & 1.0697 \\
+\midrule
+Best tuned \static (WSD) & 3.8511 & 3.7814 & 3.6306 & 1.0911 \\
+\static cosine at best LR & -- & 3.8237 & 3.6797 & 1.0836 \\
+\frozen (transferred recipe) & 3.9028 & 3.8221 & 3.6956 & 1.0963 \\
+\rulectl & 3.8773 & 3.7962 & 3.6719 & 1.0796 \\
+\randctl & 3.8912 & 3.8060 & 3.6847 & 1.1117 \\
+\midrule
+Pretrained start (no training) & -- & -- & -- & 1.9290 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Paired test-loss gains (reference $-$ agent; positive means the agent is better), with 95\% $t$-intervals and the number of seeds on which the first arm is better. The pre-declared best static is WSD $2\times10^{-3}$ (\gptfw, \gptedu), WSD $10^{-3}$ (\llamafw) and cosine $10^{-3}$ (\gptcode). Columns (a)--(c) compare agents with static; column (d) isolates the agent's in-run decisions; column (e) isolates its recipe. CIs that exclude zero in \textbf{bold}.}
+\label{tab:main}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+ & \textbf{(a)} \tuned & \textbf{(b)} \transfer & \textbf{(c)} \tuned & \textbf{(d)} \tuned & \textbf{(e)} \scripted \\
+\textbf{Task} & vs.\ best \static & vs.\ best \static & vs.\ \frozen & vs.\ \scripted & vs.\ best \static \\
+\midrule
+\gptfw & \textbf{+0.0435} \pmci{+0.029}{+0.058} 6/6 & $-$0.0152 \pmci{$-$0.034}{+0.004} 1/6 & \textbf{+0.0952} \pmci{+0.077}{+0.114} 6/6 & +0.0035 \pmci{$-$0.016}{+0.023} 3/6 & \textbf{+0.0400} \pmci{+0.020}{+0.061} 6/6 \\
+\llamafw & \textbf{+0.0540} \pmci{+0.044}{+0.064} 4/4 & \textbf{+0.0514} \pmci{+0.043}{+0.060} 4/4 & \textbf{+0.0947} \pmci{+0.085}{+0.104} 4/4 & +0.0012 \pmci{$-$0.006}{+0.008} 3/4 & \textbf{+0.0528} \pmci{+0.049}{+0.057} 4/4 \\
+\gptedu & \textbf{+0.0594} \pmci{+0.051}{+0.068} 4/4 & \textbf{+0.0577} \pmci{+0.054}{+0.062} 4/4 & \textbf{+0.1244} \pmci{+0.118}{+0.131} 4/4 & $-$0.0001 \pmci{$-$0.006}{+0.006} 2/4 & \textbf{+0.0594} \pmci{+0.053}{+0.066} 4/4 \\
+\gptcode & \textbf{+0.0149} \pmci{+0.013}{+0.017} 4/4 & \textbf{+0.0107} \pmci{+0.006}{+0.016} 4/4 & \textbf{+0.0276} \pmci{+0.026}{+0.029} 4/4 & +0.0009 \pmci{$-$0.001}{+0.003} 2/4 & \textbf{+0.0139} \pmci{+0.014}{+0.014} 4/4 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\Tabref{tab:loss} gives the mean test loss of every arm and \tabref{tab:main} the paired gains. {\bf Against the best tuned static schedule}, \tuned wins on all four tasks: by 0.044 nats on \gptfw, 0.054 on \llamafw, 0.059 on \gptedu and 0.015 on \gptcode, better on every seed, with every confidence interval above zero (\tabref{tab:main}, column a). The external scorer, which evaluates the \gptfw checkpoints on its own private test slice, gives a gain of +0.040 over the best static arm and +0.092 over \frozen. On \gptcode, all arms improve strongly over the pretrained model (1.929 $\to$ 1.07--1.11), so the agent's edge is a refinement of an already large gain.
+
+{\bf Against the frozen transferred recipe}, the agent gains 0.028 to 0.124 nats (column c). Much of this gap is the peak LR and cooldown timing: the transferred recipe uses a peak LR of $6\times10^{-4}$ and a 10\% cooldown to $0.1\times$, which are far from optimal at our batch size and horizon. {\bf Against the other controllers}, \tuned beats \rulectl by 0.011 to 0.10 nats and \randctl by 0.043 to 0.11 nats on every seed (\tabref{tab:loss}). A controller with the same action space but no language model does not reach the agent's loss.
+
+\subsection{The gain is in the recipe, not in the in-run decisions}
+\label{sec:res-decomp}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\linewidth]{figures/gain_decomposition.pdf}
+\caption{Paired test-loss gains (positive = first arm better) with 95\% $t$-intervals; dots are individual seeds. The agent with tuning tables (dark blue) and the scripted replay of its recipe (orange) gain the same amount over the best static schedule on every task, so the agent's in-run decisions (red) add nothing measurable. Without task-specific tables (light blue), the agent still wins on the three new tasks, but loses on \gptfw, where it sees no full-budget table at all.}
+\label{fig:decomp}
+\end{figure}
+
+If the agent's in-run decisions mattered, the agent should beat a fixed schedule that ends at the same recipe. It does not. \scripted, which replays the tuned agent's modal recipe without any LLM call, matches the agent on every task (\figref{fig:decomp}; \tabref{tab:main}, column d): the agent minus scripted difference is $+0.0035$ (\gptfw), $+0.0012$ (\llamafw), $-0.0001$ (\gptedu) and $+0.0009$ (\gptcode) nats. Every interval includes zero, and the agent is better on only 3/6, 3/4, 2/4 and 2/4 seeds. Conversely, \scripted alone beats the best static schedule by $+0.040$, $+0.053$, $+0.059$ and $+0.014$ (column e), which equals the agent's gain within noise. The gain over static is therefore a \emph{recipe} gain.
+
+\begin{table}[t]
+\centering
+\caption{Paired cooldown screens on tuning seeds: gain in validation loss (last weights) of applying one operation at 60\% of the budget, relative to applying none (C0), for two tuning seeds per task. \gptfw values are the mean over four seeds (100--103; C1, C2 and C4 were run on two). Raising $\beta_2$ (C3) is the best candidate on every task and seed.}
+\label{tab:screen}
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Candidate at 60\%} & \gptfw & \llamafw & \gptedu & \gptcode \\
+\midrule
+C1 wd 0.1$\to$0.2 & $-$0.0044 & $-$0.0016 / $-$0.0017 & $-$0.0049 / $-$0.0053 & $-$0.0010 / $-$0.0005 \\
+C2 wd 0.1$\to$0 & +0.0012 & +0.0004 / +0.0005 & +0.0016 / +0.0017 & +0.0007 / +0.0006 \\
+C3 $\beta_2$ 0.95$\to$0.99 & \textbf{+0.0544} & \textbf{+0.0515 / +0.0520} & \textbf{+0.0514 / +0.0515} & \textbf{+0.0165 / +0.0171} \\
+C4 batch $\times2$ & +0.0360 & +0.0329 / +0.0319 & +0.0362 / +0.0339 & +0.0138 / +0.0126 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+{\bf Which part of the recipe matters?} The screens in \tabref{tab:screen} point to one lever. Raising AdamW's $\beta_2$ from 0.95 to 0.99 at the start of the cooldown lowers loss by about 0.05 nats on the three from-scratch tasks and by 0.017 on code, with a paired standard deviation of 0.0003 on the four \gptfw tuning seeds; a same-job rerun of C0 differs by only 0.0003, so the effect is about 100$\times$ the nondeterminism floor. Doubling the batch for the cooldown also helps, but less (+0.013 to +0.036), and weight-decay changes do almost nothing. This size matches the agent's gain over the static schedules, whose $\beta_2$ stays at 0.95 throughout. The static sweep tuned only the peak LR (and cosine vs.\ WSD), as the protocol fixed; a static schedule that adopts the $\beta_2$ cooldown would very likely capture the same gain. The agent's contribution is that it read this evidence and applied it at the 60\% decision, where it was measured, on every seed; it did not discover the lever, which came from a screen we designed on tuning seeds.
+
+\subsection{What the agent needs to know}
+\label{sec:res-info}
+{\bf Evidence from another task transfers.} \transfer sees no tuning result from its own task, only the \gptfw tables labelled as coming from a different task. It still beats the tuned static schedule of each new task: by 0.051 on \llamafw, 0.058 on \gptedu and 0.011 on \gptcode (\tabref{tab:main}, column b). It carries the \gptfw recipe over (peak LR about $2\times10^{-3}$ on \gptedu and \llamafw, $\beta_2$ 0.99 at 60\%, often batch $\times2$). On \llamafw and \gptedu it is within 0.003 nats of \tuned. On \gptcode, where the \gptfw LR table is least appropriate for continued pretraining, it trails \tuned by 0.004 \pmci{$-$0.002}{+0.010}.
+
+{\bf Without full-budget evidence, the agent loses.} On \gptfw, \notable sees only a 6.5M-token pilot sweep, in which lower LRs won. It chooses a peak LR of 1.0--1.5$\times10^{-3}$ (the best static is $2\times10^{-3}$), never touches $\beta_2$ or the batch, and loses to the tuned static schedule by 0.015 nats \pmci{$-$0.034}{+0.004}, worse on 5 of 6 seeds. It still beats \frozen by 0.037 on every seed. All of the agent's advantage over a tuned static recipe on \gptfw thus comes from the full-budget tuning information, which was produced with the same kind of tuning runs that selected the static baseline.
+
+The development history on \gptfw (\appref{app:history}) tells the same story: with only the pilot sweep the agent was 0.018 nats \emph{worse} than the tuned static schedule on validation; adding the full-budget LR table produced a tie; only adding the cooldown screen produced a win. Each step changed the information, not the action space.
+
+\subsection{Agent behaviour and cost}
+\label{sec:res-behavior}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\linewidth]{figures/test_loss_by_arm.pdf}
+\caption{Test loss per arm and task (bars: mean; dots: seeds). The tuned agent and the scripted replay of its recipe are indistinguishable on every task; both are well below the best tuned static schedule and the frozen transferred recipe. The transfer agent matches them on \llamafw and \gptedu; on \gptfw (no full-budget table) it is close to static.}
+\label{fig:loss}
+\end{figure}
+
+
+\Tabref{tab:behavior} in \appref{app:behavior} summarizes what the agent did. {\bf The agent is decisive but formulaic.} It takes about four non-default actions per run (non-default fraction 0.30--0.50): it sets the peak LR at step 0, fixes a linear decay from 60\% to zero by the 10\% decision, applies $\beta_2$ 0.99 (and often a batch doubling) at the 60\% decision, and keeps the last weights at the end (on \gptfw, the last weights beat every EMA on every seed once $\beta_2$ is 0.99). The op sequence is the same on almost every seed; across seeds the agent varies mainly in its peak LR. On \gptfw, the batch doubling combined with $\beta_2$ was never screened together; it was the agent's own extrapolation, and four seeds are too few to attribute any effect to it.
+
+{\bf Real in-run adaptation is rare.} The only consistent case is \transfer on \gptcode. On 3 of 4 seeds it started with a low LR (3--6$\times10^{-4}$) and raised it at the 20--40\% decision after seeing the in-run curves. This adaptation recovers most, but not all, of the tuned recipe: it trails \tuned by 0.004 and \scripted by 0.003 (both CIs include zero).
+
+{\bf The agent never experiments.} Across all 330 new decisions, the agent requested no \texttt{branch\_probe}, no rollback, and no on-demand evaluation; its only tool use is the pre-computed EMA and averaging evidence shown at the finalization decision. In earlier iterations on \gptfw, the few probes it did run (120--150 steps right after warmup) favoured lower LRs, which is the wrong ranking at the full horizon, and the agent learned from the prompt that probes cost about 3\% of the budget. Reasoning from tables was cheaper and, here, more reliable.
+
+{\bf Cost.} Each decision uses about 30.5K Claude tokens, costs about \$0.15, and takes 7--9\,s, so an 11-decision run costs \$1.5--1.7 and adds about 85\,s of wall-clock time. The 30 new agent runs cost \$47.80 in total, with no CLI errors.

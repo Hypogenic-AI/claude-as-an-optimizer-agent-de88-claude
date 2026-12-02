@@ -13,7 +13,8 @@ import torch
 import torch.nn.functional as F
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from model import build, ARCHS  # noqa: E402
+from model import build, ARCHS, load_hf_gpt2  # noqa: E402
+import tasks as TASKS_MOD  # noqa: E402  (generalization study; --task gpt2_fineweb = legacy paths/constants)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "datasets/fineweb10B_gpt2")
@@ -24,6 +25,10 @@ BUDGET_STEPS = 9156
 BUDGET = BUDGET_STEPS * TOK_PER_STEP  # 300,023,808 tokens per run (all arms)
 WARMUP = 200
 N_TRAIN_SHARDS = 10
+# generalization study (--task): data files and optional pretrained init. Defaults = the legacy GPT-2 small / FineWeb files.
+TRAIN_FILES = [os.path.join(DATA, f"fineweb_train_{i:06d}.bin") for i in range(1, N_TRAIN_SHARDS + 1)]
+VAL_FILE = os.path.join(DATA, "splits/agent_val_000000.bin")
+INIT_WEIGHTS = None
 
 
 def load_bin(path):
@@ -32,9 +37,9 @@ def load_bin(path):
 
 class Data:
     def __init__(self, seed):
-        self.shards = [load_bin(os.path.join(DATA, f"fineweb_train_{i:06d}.bin")) for i in range(1, N_TRAIN_SHARDS + 1)]
+        self.shards = [load_bin(f) for f in TRAIN_FILES]
         self.seed = seed
-        self.val = load_bin(os.path.join(DATA, "splits/agent_val_000000.bin"))
+        self.val = load_bin(VAL_FILE)
 
     def batch(self, stream, k, device):
         """Deterministic batch k of a stream (0=main trajectory, 1+=probe streams). Same seed = same data order."""
@@ -109,7 +114,10 @@ class Trainer:
     def __init__(self, arch, seed, rec, device="cuda"):
         torch.manual_seed(seed); np.random.seed(seed); random.seed(seed)
         self.device, self.arch, self.seed = device, arch, seed
-        self.model = build(arch).to(device)
+        self.model = build(arch)
+        if INIT_WEIGHTS:  # --task with a pretrained start (3d): OpenAI GPT-2 base weights, loaded before compile/optimizer state exists
+            load_hf_gpt2(self.model, INIT_WEIGHTS)
+        self.model = self.model.to(device)
         self.rec = dict(rec)
         self.opt = make_opt(self.model, self.rec)
         # torch.compile only the main-trajectory forward (probe branches use eager deep copies)
@@ -645,6 +653,11 @@ def run(args, controller):
         controller.set_decision_points(dec_points)
     st = dict(di=0, last_dec_step=0)
     log = []
+    sched_ops = None
+    tr.scheduled_applied = []
+    if getattr(args, "scheduled_ops", None):
+        assert controller is None, "--scheduled_ops is for scripted static arms (no controller)"
+        sched_ops = sorted((float(k), v) for k, v in json.loads(args.scheduled_ops).items())
 
     def decision():
         di = st["di"]
@@ -722,8 +735,22 @@ def run(args, controller):
         tr.update_ema()
         if save_frac is not None and tr.p >= save_frac - 1e-9:
             save_train_state(tr, args)
-            print(f"[save_state] step {tr.step} p={tr.p:.5f} -> {args.state_path}; stopping (tuning stable phase)", flush=True)
-            break
+            tr.saved_at = dict(step=tr.step, tokens_total=tr.tokens_total)
+            if getattr(args, "save_state_continue", False):  # generalization tuning: keep training to the full budget
+                print(f"[save_state] step {tr.step} p={tr.p:.5f} -> {args.state_path}; continuing to the full budget", flush=True)
+                save_frac = None
+            else:
+                print(f"[save_state] step {tr.step} p={tr.p:.5f} -> {args.state_path}; stopping (tuning stable phase)", flush=True)
+                break
+        if sched_ops and tr.p >= sched_ops[0][0] - 1e-9:
+            # --scheduled_ops (static_agent_recipe arm, no controller): ops applied at the first step boundary with progress >= frac,
+            # i.e. exactly where an agent decision at that fraction fires, through the same apply_ops()
+            frac, ops = sched_ops.pop(0)
+            rec_before = dict(tr.rec)
+            tr.rec = apply_ops(tr.rec, ops, tr)
+            tr.scheduled_applied.append(dict(frac=frac, step=tr.step, progress=round(tr.p, 5), ops=ops, rec_before=rec_before,
+                                             rec_after=dict(tr.rec), opt_betas=list(tr.opt.param_groups[0]["betas"])))
+            print(f"[scheduled_ops] step {tr.step} p={tr.p:.5f} ops={ops} rec={tr.rec}", flush=True)
         if hook is not None and tr.p >= hook[0] - 1e-9:
             tr.rec = apply_ops(tr.rec, [dict(op="set_lr", peak_lr=hook[1])], tr)
             print(f"[test_set_lr] step {tr.step} p={tr.p:.4f} set_lr {hook[1]} ramps={tr.lr_ramps}", flush=True)
@@ -736,6 +763,15 @@ def run(args, controller):
         # budget could not be hit exactly (e.g. batch_mult > 1 leaves < one step of tokens): run the end decision now
         print(f"[final_at_end] post-loop end-of-budget decision at tokens_total={tr.tokens_total}", flush=True)
         decision()
+    if sched_ops and all(f >= 1.0 - 1e-9 for f, _ in sched_ops):
+        # --scheduled_ops at 100% (e.g. set_final_weights) when the budget cannot be hit exactly (batch_mult > 1): apply at the end,
+        # mirroring the agent's post-loop end-of-budget decision
+        for frac, ops in sched_ops:
+            rec_before = dict(tr.rec)
+            tr.rec = apply_ops(tr.rec, ops, tr)
+            tr.scheduled_applied.append(dict(frac=frac, step=tr.step, progress=round(tr.p, 5), ops=ops, rec_before=rec_before,
+                                             rec_after=dict(tr.rec), post_loop=True))
+        sched_ops = []
     sd = tr.final_state()
     m = copy.deepcopy(tr.model); m.load_state_dict(sd)
     vfinal = evaluate(m, tr.vb_final)
@@ -759,10 +795,24 @@ def run(args, controller):
         summ["step0_decision"] = True
     if getattr(args, "scripted_ops", None):
         summ["scripted_ops"] = args.scripted_ops
+    if getattr(args, "scheduled_ops", None):  # generalization study: static_agent_recipe arm
+        summ["scheduled_ops"] = json.loads(args.scheduled_ops)
+        summ["scheduled_applied"] = tr.scheduled_applied
+        assert len(tr.scheduled_applied) == len(summ["scheduled_ops"]), "not every scheduled op fired"
+    if getattr(args, "task", "gpt2_fineweb") != "gpt2_fineweb":
+        summ["task"] = args.task
+        if controller is not None and hasattr(controller, "task"):  # which task each evidence block came from (6: information confound)
+            summ["prior_sources"] = dict(lr_prior_v3=getattr(controller, "prior_v3_source", None),
+                                         cooldown_opt_prior=getattr(controller, "cooldown_source", None))
+        summ["warmup"] = WARMUP
+        summ["init_weights"] = INIT_WEIGHTS and os.path.relpath(INIT_WEIGHTS, ROOT)
     if tr.lr_ramp_steps > 0:
         summ["lr_ramp_steps"] = tr.lr_ramp_steps
         summ["lr_ramps"] = tr.lr_ramps
-    if save_frac is not None:  # flag-gated (tuning only)
+    if getattr(args, "save_state_at_frac", None) is not None and getattr(args, "save_state_continue", False):  # generalization tuning
+        summ["saved_state"] = dict(path=os.path.relpath(args.state_path, ROOT), at_frac=args.save_state_at_frac, continued=True,
+                                   **getattr(tr, "saved_at", {}))
+    elif save_frac is not None:  # flag-gated (tuning only)
         summ["saved_state"] = dict(path=os.path.relpath(args.state_path, ROOT), at_frac=save_frac, step=tr.step, tokens_total=tr.tokens_total)
     if init_state:  # flag-gated (tuning only): branch provenance + end-of-budget val of last weights and every EMA on vb_final
         summ["init_state"] = dict(path=os.path.relpath(os.path.abspath(init_state), ROOT), resumed_step=tr.resumed_from["step"],
@@ -792,7 +842,7 @@ def run(args, controller):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--arm", required=True); ap.add_argument("--arm_type", required=True)
-    ap.add_argument("--arch", default="gpt2_small"); ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--arch", default=None); ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--recipe", required=True, help="JSON recipe")
     ap.add_argument("--controller", default="none", choices=["none", "frozen", "rule", "random", "claude", "scripted"])
     ap.add_argument("--cadence", type=float, default=0.1)
@@ -841,9 +891,27 @@ def main():
                          "'[{\"op\":\"set_wd\",\"wd\":0.2}]') applied via apply_ops right after resume (default off)")
     ap.add_argument("--budget_steps", type=int, default=None)
     ap.add_argument("--out_dir", default="results")
+    # ---- generalization study (all default off / legacy) ----
+    ap.add_argument("--task", default="gpt2_fineweb", choices=sorted(TASKS_MOD.TASKS),
+                    help="src/tasks.py: architecture, data files, budget, warmup and pretrained init of the task (default = original study)")
+    ap.add_argument("--save_state_continue", action="store_true",
+                    help="TUNING ONLY: with --save_state_at_frac, save the state and keep training to the full budget")
+    ap.add_argument("--scheduled_ops", default=None,
+                    help="static scripted arm (no controller): JSON {frac: [ops]} applied through apply_ops at the first step with progress >= frac")
     a = ap.parse_args()
+    global BUDGET_STEPS, BUDGET, WARMUP, TRAIN_FILES, VAL_FILE, INIT_WEIGHTS
+    if a.task != "gpt2_fineweb":
+        assert a.out_dir != "results", "generalization tasks write under their own out_dir (never results/ckpt or the manifest)"
+        tk = TASKS_MOD.get(a.task)
+        if a.arch is None:
+            a.arch = tk["arch"]
+        assert a.arch == tk["arch"], (a.arch, tk["arch"])
+        BUDGET_STEPS = tk["budget_steps"]; BUDGET = BUDGET_STEPS * TOK_PER_STEP; WARMUP = tk["warmup"]
+        TRAIN_FILES = [TASKS_MOD.path(f) for f in tk["train"]]; VAL_FILE = TASKS_MOD.path(tk["val"])
+        INIT_WEIGHTS = TASKS_MOD.path(tk["init"]) if tk["init"] else None
+    elif a.arch is None:
+        a.arch = "gpt2_small"
     if a.budget_steps:
-        global BUDGET_STEPS, BUDGET
         BUDGET_STEPS = a.budget_steps; BUDGET = BUDGET_STEPS * TOK_PER_STEP
     name = f"{a.arm}_{a.arch}_s{a.seed}"
     # default out_dir=results keeps the legacy paths; any other out_dir (e.g. results/tuning) gets its own ckpt/ and decisions/

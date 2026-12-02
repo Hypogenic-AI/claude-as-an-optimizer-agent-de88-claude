@@ -28,6 +28,20 @@ the limitations.
   prior-evidence block in the prompt (`--lr_prior`). The other arms are unchanged; the previous agent artifacts are in `results/archive_prev_agent/`.
 - Limitations: the static arm is a 3-point full-budget peak-LR sweep only (iteration 12; decay fraction and floor not swept, Muon/Lion not run); the Llama transfer was not run at 300M. Attempt 1 used 6.5M tokens per run and is archived in `results/archive_6M/`.
 
+## Generalization study (post-AutoResearch; REPORT.md "Generalization study")
+- The frozen 89febca agent (live Opus, unchanged prompt template) was run on Llama-style ~162M / FineWeb, GPT-2 small /
+  FineWeb-Edu, and continued pretraining of GPT-2 124M on Python code (4 paired seeds each). Arms: two information variants
+  (with / without this task's full-budget tuning tables), frozen, rule, random, tuned static WSD and cosine, and
+  `static_agent_recipe` (the agent's modal recipe, scripted). GPT-2 medium was not run (compute).
+- **Result (held-out test).** The agent beats the best tuned static recipe on every new task (+0.015 to +0.059), even without
+  the task's tuning tables. It **ties its own scripted modal recipe on every task** (in-run decision gain +0.0035 / +0.0012 /
+  −0.0001 / +0.0009, all CIs include 0). The gain is a recipe gain, mostly AdamW β2 0.99 in the cooldown.
+- **GPT-2 small without full-budget tables** (`claude_notable`): −0.015 vs static.
+- **Reproduce.**
+  - `scripts/gen/submit_task.sh <task>` runs the DAG; `src/gen_plan.py` holds the run lists.
+  - `sbatch scripts/gen/test_eval.sbatch` computes test losses.
+  - `src/gen_report.py` writes `results/generalization/summary.md`.
+
 ## Reproduce
 ```bash
 uv venv .venv && uv sync            # torch 2.15 (cu132), numpy, tiktoken, scipy, matplotlib

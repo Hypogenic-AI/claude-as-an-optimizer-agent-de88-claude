@@ -1,0 +1,73 @@
+2349061 prep_code_gpt2
+2349062 prep_edu
+2349063 smoke
+2349064 gpt2_fineweb sar
+2349065 gpt2_code_cpt tune
+2349066 gpt2_code_cpt fixed
+2349085 gpt2_code_cpt screen
+2349086 gpt2_code_cpt static_wsd
+2349087 gpt2_code_cpt static_cos
+2349088 gpt2_code_cpt tuned
+2349089 gpt2_code_cpt sar
+2349090 llama_fineweb tune
+2349091 llama_fineweb fixed
+2349092 llama_fineweb screen
+2349093 llama_fineweb static_wsd
+2349094 llama_fineweb static_cos
+2349095 llama_fineweb tuned
+2349096 llama_fineweb sar
+2349097 gpt2_edu tune
+2349098 gpt2_edu fixed
+2349099 gpt2_edu screen
+2349100 gpt2_edu static_wsd
+2349101 gpt2_edu static_cos
+2349102 gpt2_edu tuned
+2349103 gpt2_edu sar
+2349105 gpt2_fineweb notable
+2349193 gpt2_code_cpt tune_ext
+2350253 pack
+2350281 test_eval
+2350471 pack
+2350693 pack
+2350752 pack
+2350804 test_eval
+2350823 pack
+2351187 pack
+2351349 llama_fineweb tune_ext
+2351398 pack
+2351418 pack
+2351435 pack
+2351764 pack
+2352006 pack
+2352102 pack
+2352241 gpt2_edu fixed
+2352242 llama_fineweb static_wsd
+2352293 pack
+2352384 pack
+2352449 pack
+2352686 pack
+2352892 gpt2_edu screen
+2352893 gpt2_edu tuned
+2352897 llama_fineweb fixed
+2352898 gpt2_edu static_cos
+2352899 gpt2_edu sar
+2352948 pack
+2353089 pack
+2353109 test_eval
+2353152 pack
+2353243 pack
+2353297 pack
+2353302 pack
+2353303 pack
+2353312 pack
+2353315 pack
+2353316 pack
+2353319 pack
+2353322 pack
+2353323 pack
+2353324 pack
+2353327 pack
+2353332 pack
+2353334 pack
+2353335 pack
+2353350 test_eval

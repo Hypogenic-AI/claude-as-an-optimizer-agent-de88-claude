@@ -6,6 +6,209 @@
 > design and protocol, and reports behaviour from the decision logs. The only loss numbers here are **validation-split**
 > statistics the harness logged (`results/analysis.json`); held-out test results come only from the scorer and are authoritative.
 
+## Generalization study (post-AutoResearch, after 89febca; tables regenerate with `src/gen_report.py`)
+
+The GPT-2 small / FineWeb AutoResearch results below are unchanged: no scored checkpoint, manifest entry or decision log was
+modified. All generalization outputs live under `results/generalization/<task>/`. The pre-registration is in `planning.md`
+("Generalization study"), and the current tables are in `results/generalization/summary.md`.
+
+### Frozen agent design (commit 89febca, "AutoResearch candidate iteration 5" = iteration 19; unchanged for every new task)
+- **Model / calls:** claude-opus-5-5 through `claude -p --output-format json`. Every decision is a live call: no replay, no
+  selection among sampled trajectories, no reruns because of outcome.
+- **Cadence:** 11 decisions. The first is at step 0 (only `set_lr` is applied there; it sets the warmup target). Then one every
+  10% of the budget. The last is a finalization decision after the last training step, where only `set_final_weights` counts.
+- **Information:**
+  - Task SETUP and the transferred-recipe context.
+  - The PRIOR EVIDENCE block: (a) LR practice; (b) a full-budget WSD peak-LR table, the OBJECTIVE sentence and a FIELD NOTE;
+    (c) mechanics.
+  - The COOLDOWN OPTIMIZER EVIDENCE paragraph (paired screen from 60% states).
+  - The agent's own memory of earlier decisions and hypotheses.
+  - Validation history, the smoothed training curve, segment statistics and update/weight ratios (`--uw_fix`).
+  - Free end-of-run EMA (β 0.98 / 0.99 / 0.995) and checkpoint-average evaluations.
+- **Tools:**
+  - `branch_probe` (charged to the token budget; hidden below 8% of the budget).
+  - `ema_eval` and `avg_eval` (free).
+- **Actions:** set_lr (increases ramp over 300 steps), start_decay, set_wd, set_clip, set_batch, set_beta2, rollback,
+  set_final_weights.
+- **Compute accounting:** every training token counts, including probes and rolled-back work.
+- **Flags:** `src/gen_plan.py` `FROZEN_AGENT_FLAGS` = the flags of `scripts/runs_opus_cooldown_opt.txt` minus the two table paths.
+  The table paths are the variant-specific part.
+- **What changes per task:** only factual strings (`src/tasks.py`): model description, data name, budget in steps and tokens,
+  horizon ratio, the LR-practice sentence of paragraph (a) (only for GPT-2 medium and the continued-pretraining task), and the
+  probe-cost percentage. Evidence tables that come from a different task are labelled "FROM A DIFFERENT TASK: <label>".
+- **Byte-identity check:** `src/gen_prompt_identity.py` checks 2048 prompts, every flag combination including the exact 89febca
+  live flags. With `--task gpt2_fineweb` (the default) all of them are byte-identical to the 89febca controller
+  (`artifacts/generalization/controllers_89febca.py`). Example prompts for the new tasks are in `artifacts/generalization/prompts/`.
+
+<!-- GEN_RESULTS_START -->
+### Protocol actually run (pre-registered in planning.md before any result)
+- **Tasks run.**
+  - (a) `llama_fineweb`: Llama-style decoder of about 162M parameters (12 layers, d=768, RoPE, RMSNorm, SwiGLU, QK-norm, no
+    biases, untied embeddings) on FineWeb, 300M tokens.
+  - (b) `gpt2_edu`: GPT-2 small on FineWeb-Edu (sample-10BT; 1.49B-token train pool), 300M tokens.
+  - (d) `gpt2_code_cpt`: continued pretraining of the pretrained OpenAI GPT-2 124M base model on Python code (codeparrot-clean;
+    930M-token train pool; held-out from the separate codeparrot-clean-valid file), 100M tokens. Training clearly improves on
+    the starting model: test loss goes from 1.929 (pretrained GPT-2) to 1.069–1.112 in every arm. No task metric beyond
+    held-out loss was computed.
+  - (c) GPT-2 medium: **NOT RUN.** The cluster had most H100/H200 nodes down for most of the study, and my fairshare was 0.014.
+    The 4×50-run DAG of (a), (b) and (d) plus the GPT-2 small additions took about 38 h of wall time. Code and task definition
+    exist (`gpt2m_fineweb`, 200M tokens) but there are no results.
+- **Seeds.** Evaluation seeds 0–3, paired across all arms. Tuning seeds 100–101 (disjoint). GPT-2 small additions use its 6
+  scored seeds 0–5.
+- **Agent decisions.** Every agent decision is a live claude-opus-5-5 call. 330 live decisions across 30 new agent runs (24 on the new tasks + 6 `claude_notable` on GPT-2 small), 0 CLI
+  errors, no reruns on outcome.
+  - Infrastructure reruns did occur. Some general-partition tasks were preempted and requeued by Slurm. Some tasks were lost when
+    a protected "pack" worker hit its time limit, and these were resubmitted. Every scored run is the single completed run of its
+    (arm, seed); none was chosen among several.
+- **Static baselines** (tuning seeds only, chosen by mean validation loss).
+  - WSD 3-point peak-LR grids: Llama {1, 2, 4}e-3, Edu {1, 2, 3}e-3, code {1e-4, 3e-4, 1e-3}.
+  - When the best LR sat at a grid edge, one extra point was added and reported: code 2e-3 (val 1.068 vs 1.030 at 1e-3) and
+    Llama 5e-4 (3.810 vs 3.784 at 1e-3). Both are worse, so the optima are bracketed and the selections stand.
+  - Cosine (decay right after warmup, to 0) was run at the best WSD LR.
+  - Pre-declared best static arm: WSD 1e-3 (Llama), WSD 2e-3 (Edu), cosine 1e-3 (code).
+  - Muon was not run (compute).
+- **Cooldown screen per task** (`results/generalization/<task>/tuning/prior_table_v5.json`; gain = C0 − candidate, last weights,
+  seeds 100 / 101):
+
+| candidate (op at 60%) | Llama | Edu | code |
+|---|---|---|---|
+| C1 wd 0.2 | −0.0016 / −0.0017 | −0.0049 / −0.0053 | −0.0010 / −0.0005 |
+| C2 wd 0 | +0.0004 / +0.0005 | +0.0016 / +0.0017 | +0.0007 / +0.0006 |
+| **C3 β2 0.95→0.99** | **+0.0515 / +0.0520** | **+0.0514 / +0.0515** | **+0.0165 / +0.0171** |
+| C4 batch ×2 | +0.0329 / +0.0319 | +0.0362 / +0.0339 | +0.0138 / +0.0126 |
+
+- **The two information variants (user item 6).**
+  - `claude_tuned` sees this task's own full-budget LR table and cooldown screen. **It has access to the static tuning results.**
+  - `claude_transfer` sees only the GPT-2-small/FineWeb tables, labelled "FROM A DIFFERENT TASK". It has **no access** to this
+    task's tuning.
+  - On GPT-2 small, the variant-(i) analogue is `claude_notable`: the frozen 89febca design without any full-budget table, so
+    only the 6.5M-token pilot sweep is shown, which is information from a different budget.
+- **static_agent_recipe (user item 7).** The modal final recipe of `claude_tuned` (rule in `src/gen_plan.py` `modal()`), run as
+  a fixed schedule through the same `apply_ops` with no LLM call:
+
+| task | modal recipe (all: wd 0.1, clip 1, linear decay from 60% to 0, last weights) |
+|---|---|
+| GPT-2 small | peak 2e-3; at 60%: β2 0.99 + batch ×2 |
+| Llama | peak 1.2e-3 (2–2 tie with 1e-3; the rule took the first-seen value); at 60%: β2 0.99 + batch ×2 |
+| Edu | peak 2e-3; at 60%: β2 0.99 + batch ×2 (4/4 seeds identical) |
+| code | peak 8e-4; at 60%: β2 0.99 |
+
+- **Test loss.** First 4,194,304 tokens of each task's report-only split (`src/gen_test_eval.py`; same reconstruction path as
+  the scorer). For GPT-2 small, the main-study checkpoints are read-only on `splits/heldout_test_000000.bin`, not the scorer's
+  private slice. The scorer's numbers in `scoring/results.json` remain the authoritative GPT-2 small result.
+
+### Cross-task summary (held-out test loss; gain = reference − agent, positive = agent better; 95% t-CI; seeds better)
+| task (n) | best tuned static (pre-declared) | **claude_tuned vs static** (sees tuning tables) | **claude_transfer vs static** (no tuning tables) | claude_tuned vs frozen | claude_transfer vs frozen | **claude_tuned vs static_agent_recipe** (in-run decisions) | static_agent_recipe vs static (recipe) |
+|---|---|---|---|---|---|---|---|
+| GPT-2 small / FineWeb (6) | WSD 2e-3 | +0.0435 [+0.029, +0.058] 6/6 | **−0.0152** [−0.034, +0.004] 1/6 | +0.0952 6/6 | +0.0365 6/6 | **+0.0035** [−0.016, +0.023] 3/6 | +0.0400 [+0.020, +0.061] 6/6 |
+| Llama / FineWeb (4) | WSD 1e-3 | +0.0540 [+0.044, +0.064] 4/4 | +0.0514 [+0.043, +0.060] 4/4 | +0.0947 4/4 | +0.0921 4/4 | **+0.0012** [−0.006, +0.008] 3/4 | +0.0528 [+0.049, +0.057] 4/4 |
+| GPT-2 small / FineWeb-Edu (4) | WSD 2e-3 | +0.0594 [+0.051, +0.068] 4/4 | +0.0577 [+0.054, +0.062] 4/4 | +0.1244 4/4 | +0.1227 4/4 | **−0.0001** [−0.006, +0.006] 2/4 | +0.0594 [+0.053, +0.066] 4/4 |
+| GPT-2 CPT on Python code (4) | cosine 1e-3 | +0.0149 [+0.013, +0.017] 4/4 | +0.0107 [+0.006, +0.016] 4/4 | +0.0276 4/4 | +0.0234 4/4 | **+0.0009** [−0.001, +0.003] 2/4 | +0.0139 [+0.014, +0.014] 4/4 |
+
+Mean test loss per arm (full per-seed tables, all paired gains and behaviour tables: `results/generalization/summary.md`):
+
+| arm | GPT-2 small FW | Llama FW | GPT-2 Edu | GPT-2 code CPT |
+|---|---|---|---|---|
+| claude_tuned | 3.8076 | 3.7274 | 3.5712 | 1.0688 |
+| claude_transfer (GPT-2: claude_notable) | 3.8663 | 3.7300 | 3.5728 | 1.0729 |
+| static_agent_recipe | 3.8111 | 3.7286 | 3.5711 | 1.0697 |
+| best tuned static WSD | 3.8511 (2e-3) | 3.7814 (1e-3) | 3.6306 (2e-3) | 1.0911 (1e-3) |
+| static cosine at best LR | – (not run) | 3.8237 | 3.6797 | 1.0836 |
+| frozen (transferred recipe) | 3.9028 | 3.8221 | 3.6956 | 1.0963 |
+| rule | 3.8773 (s0 only) | 3.7962 | 3.6719 | 1.0796 |
+| random | 3.8912 (s0 only) | 3.8060 | 3.6847 | 1.1117 |
+| (pretrained start) | | | | 1.9290 |
+
+On GPT-2 small, the other static WSD arms (1e-3: 3.8637; 1.5e-3: 3.8766) are from the main study.
+
+### Agent behaviour, tools and cost (decision logs)
+| task | arm | non-default fraction | what it did (per seed) | Claude calls / USD / s per decision |
+|---|---|---|---|---|
+| GPT-2 small | claude_tuned (89febca) | 0.39 | LR 2e-3 at step 0; decay 0.6→0 at 10%; β2 0.99 at 60% (6/6); batch ×2 (4/6); last weights | 66 / $9.70 / 7.4 |
+| GPT-2 small | claude_notable | 0.30 | LR 1.0–1.5e-3 at step 0; decay 0.6–0.72→0; EMA 0.99 at end; never touched β2 or batch | 66 / $8.97 / 7.6 |
+| Llama | tuned / transfer | 0.39 / 0.45 | LR 1.0–1.2e-3 (tuned) vs 2e-3 (transfer, read off the GPT-2 table); decay 0.6→0; β2 0.99 at 60% (s1 tuned at 20%); batch ×2 at 60/70% on 8/8 | 44 / $6.40; 44 / $6.68 / ~8 |
+| Edu | tuned / transfer | 0.36 / 0.39 | LR 2e-3; decay 0.6→0; β2 0.99 at 60% (8/8); batch ×2 4/4 tuned, 2/4 transfer | 44 / $6.51; 44 / $6.48 / 7.4 |
+| code | tuned / transfer | 0.39 / 0.50 | tuned: LR 7–8e-4 (1 seed kept 6e-4), β2 0.99 at 60%. transfer: LR 3–6e-4 at step 0, then raised mid-run on 3/4 seeds (to 5–10e-4 at 20–40%) from in-run evidence; β2 0.99; batch ×2 on 3/4 | 44 / $6.18; 44 / $6.58 / 7.6–9.0 |
+
+- **Tool usage.** In all 330 new decisions no evidence tool was requested: 0 `branch_probe`, 0 `ema_eval` / `avg_eval` calls.
+  The only "tool use" (rate 0.09 = 1 of 11 decisions) is the free, pre-computed EMA / averaging evidence at the finalization
+  decision. No rollbacks.
+- **Cost.**
+  - About 30.5K Claude tokens per decision; about $0.15 per decision and $1.5–1.7 per 11-decision run.
+  - In total, the 30 new agent runs cost $47.80 (about 1.35M Claude tokens per 4-seed task-variant).
+  - Decisions add about 85 s of wall-clock per run.
+
+### Discussion: where the agent helps, ties or hurts
+1. **Against the best tuned static recipe**, the frozen agent wins on all four tasks: +0.015 to +0.059 nats, with every CI
+   above 0.
+   - Even without any tuning table of the task (`claude_transfer`), it wins on Llama (+0.051), Edu (+0.058) and code (+0.011).
+     It does so by carrying the GPT-2 small evidence (peak LR about 2e-3, β2 0.99 in the cooldown, batch ×2) to the new task.
+   - On GPT-2 small itself, the agent without a full-budget table **loses** to the tuned static recipe (−0.015 [−0.034, +0.004],
+     1/6). It only gets the 6.5M-token pilot sweep, picks a peak LR of 1.0–1.5e-3 (static best 2e-3), and never discovers the
+     β2 lever. So all of its advantage on the original task comes from the full-budget tuning information.
+2. **Against the scripted replay of its own modal recipe (`static_agent_recipe`), the agent ties on every task.** Claude minus
+   scripted is +0.0035 (GPT-2 small), +0.0012 (Llama), −0.0001 (Edu) and +0.0009 (code). Every CI includes 0; seeds better are
+   3/6, 3/4, 2/4 and 2/4.
+   - **The gain attributable to in-run decisions is therefore indistinguishable from zero** (|mean| ≤ 0.0035; CI half-widths
+     0.002–0.02).
+   - The whole gain over the LR-only static sweep is a **recipe** gain. `static_agent_recipe` vs static is +0.040 / +0.053 /
+     +0.059 / +0.014, which equals the agent's gain within noise. The recipe gain comes mostly from β2 0.99 in the cooldown, as
+     the per-task screens show (+0.05 on the three pretraining tasks, +0.017 on code).
+   - The agent's real contributions are two:
+     (i) reading and applying tuning evidence at the right progress point;
+     (ii) transferring that evidence across tasks. In the transfer variant, evidence from one task beats each new task's
+     LR-only tuned static baseline.
+   - Any static recipe that adopts the β2 0.99 cooldown would very likely capture the same gain. The static sweeps here tuned
+     only the peak LR (plus cosine), because that is what the protocol fixed.
+3. **Small, consistent in-run adaptation appears only in the continued-pretraining transfer runs.** On 3/4 seeds the agent
+   raised the LR mid-run after seeing in-run curves (a low start LR followed by an increase).
+   - It still trails `claude_tuned` by 0.004 and the scripted recipe by 0.003 (CIs include 0). Adaptive behaviour without
+     the task's tuning table recovers most, but not all, of the tuned recipe.
+4. **Against the other controllers:**
+   - The agent beats frozen by 0.024–0.124 nats, which is mostly the re-tuned LR and decay of the transferred recipe.
+   - It beats rule by 0.007–0.10 and random by 0.039–0.11, on every task and seed. Rule and random have only 1 seed on GPT-2
+     small.
+5. **Behaviour.** The agent is decisive but formulaic: about 4 non-default actions per run, no probes, no rollbacks, the same
+   op sequence on almost every seed.
+   - Across seeds it varied mainly in peak LR. On code it also varied in mid-run LR raises and timing.
+
+**For the paper (information confound).**
+- Every positive "agent > best static" number for GPT-2 small (scorer +0.040; test +0.044 here) comes from a design that sees
+  the static baseline's own full-budget LR sweep (tuning seeds 100–103) and a full-budget cooldown screen. It should be labelled
+  "with full-budget tuning tables".
+- The same design without those tables (`claude_notable`) is −0.015 vs static on GPT-2 small.
+- On the new tasks, the claude_transfer rows are the only comparisons in which the agent has no access to the task's static
+  tuning results.
+- The in-run-decision effect (agent vs `static_agent_recipe`) is about 0 on all tasks and should be stated as such.
+
+### Artifacts and Slurm
+- **Code and scripts.**
+  - Code: `src/tasks.py`, `src/gen_plan.py` (stages, tables, modal rule), `src/gen_prep_data.py`, `src/gen_test_eval.py`,
+    `src/gen_report.py`, `src/gen_prompt_identity.py`, `src/gen_smoke_check.py`.
+  - Harness flags: `--task`, `--save_state_continue`, `--scheduled_ops`.
+  - Slurm scripts: `scripts/gen/`.
+- **Outputs.**
+  - Run JSONs, decision logs and raw Claude replies: `results/generalization/<task>/{runs,decisions,agent_raw}`.
+  - Tuning runs and tables: `.../tuning/`.
+  - Test losses with checkpoint md5s: `.../test_losses.json`.
+- **Checkpoints and data.**
+  - All generalization checkpoints (77 GB) and tuning states (126 GB) were deleted after scoring. Nothing reads them, and their
+    md5s are in `test_losses.json`.
+  - The main-study checkpoints in `results/ckpt` are untouched: all 6 agent and 74 non-agent/tuning md5s match
+    `results/md5/iter19_new.md5` and `iter19_nonagent_after.md5`.
+  - The new datasets are 7 large `.bin` shards per corpus under `datasets/` (git-ignored).
+- **Jobs.**
+  - Slurm job ids: `artifacts/generalization/jobs.txt`; each has a `dsi-slurm-artifacts/<id>/job.json`.
+  - Smoke test 2349063 (all paths OK); data prep 2349061 and 2349062.
+  - Final test eval 2353350; earlier test evals 2350281 (timed out, resumed from cache) and 2350804.
+- **Deviation 1: protected pack workers.** Because the general queue was starved, the protected-QOS slot ran a 2-GPU "pack"
+  worker (`scripts/gen/pack.sbatch`). Each GPU took one pending array task (scancel + identical command), so it was still one
+  GPU per run. Those array tasks show `CANCELLED` in `sacct`; `artifacts/generalization/pack.log` lists where each one ran.
+- **Deviation 2: lost items.** About 14 items were lost to pack time-outs or to dependencies satisfied too early (whiteboard
+  T61) and were resubmitted (`scripts/gen/resubmit_missing.sh`).
+- **Deviation 3: excluded nodes.** Nodes q001 and r001 failed instantly and were excluded.
+<!-- GEN_RESULTS_END -->
+
 ## Iteration 19: paired cooldown-optimizer evidence → GO → live Opus rerun (Stage A 2348712, Stage B 2348837, agent array 2348889; current scored state)
 
 **Change vs the parent b9837cf (information only).**

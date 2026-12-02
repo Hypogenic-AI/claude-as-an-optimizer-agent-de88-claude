@@ -1,0 +1,30 @@
+{
+ "task": "llama_fineweb",
+ "tuning_seeds": [
+  100,
+  101
+ ],
+ "wsd_val": {
+  "1.0e-3": [
+   3.78209,
+   3.78625
+  ],
+  "2.0e-3": [
+   3.79085,
+   3.7827
+  ],
+  "4.0e-3": [
+   3.82341,
+   3.82763
+  ]
+ },
+ "best_wsd_lr": 0.001,
+ "best_wsd_mean": 3.78417,
+ "best_at_grid_edge": true,
+ "cos_val": [
+  3.83077,
+  3.82449
+ ],
+ "cos_mean": 3.82763,
+ "best_static": "adamw_wsd_lr1.0e-3"
+}

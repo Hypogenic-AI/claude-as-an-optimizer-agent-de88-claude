@@ -1,0 +1,133 @@
+{
+ "task": "gpt2_code_cpt",
+ "rows": [
+  {
+   "peak_lr": 0.0001,
+   "seed": 100,
+   "final_val_loss": 1.08249,
+   "source": "results/generalization/gpt2_code_cpt/tuning/runs/tune_wsd_lr1.0e-4_gpt2_small_v50257_s100.json",
+   "train_loss_at": {
+    "30%": 1.1872,
+    "60%": 1.1453,
+    "90%": 1.0463
+   }
+  },
+  {
+   "peak_lr": 0.0001,
+   "seed": 101,
+   "final_val_loss": 1.0803,
+   "source": "results/generalization/gpt2_code_cpt/tuning/runs/tune_wsd_lr1.0e-4_gpt2_small_v50257_s101.json",
+   "train_loss_at": {
+    "30%": 1.1984,
+    "60%": 1.0885,
+    "90%": 1.1047
+   }
+  },
+  {
+   "peak_lr": 0.0003,
+   "seed": 100,
+   "final_val_loss": 1.03452,
+   "source": "results/generalization/gpt2_code_cpt/tuning/runs/tune_wsd_lr3.0e-4_gpt2_small_v50257_s100.json",
+   "train_loss_at": {
+    "30%": 1.1637,
+    "60%": 1.1194,
+    "90%": 0.9962
+   }
+  },
+  {
+   "peak_lr": 0.0003,
+   "seed": 101,
+   "final_val_loss": 1.03125,
+   "source": "results/generalization/gpt2_code_cpt/tuning/runs/tune_wsd_lr3.0e-4_gpt2_small_v50257_s101.json",
+   "train_loss_at": {
+    "30%": 1.1758,
+    "60%": 1.0603,
+    "90%": 1.0597
+   }
+  },
+  {
+   "peak_lr": 0.001,
+   "seed": 100,
+   "final_val_loss": 1.03227,
+   "source": "results/generalization/gpt2_code_cpt/tuning/runs/tune_wsd_lr1.0e-3_gpt2_small_v50257_s100.json",
+   "train_loss_at": {
+    "30%": 1.2155,
+    "60%": 1.1735,
+    "90%": 0.9948
+   }
+  },
+  {
+   "peak_lr": 0.001,
+   "seed": 101,
+   "final_val_loss": 1.02797,
+   "source": "results/generalization/gpt2_code_cpt/tuning/runs/tune_wsd_lr1.0e-3_gpt2_small_v50257_s101.json",
+   "train_loss_at": {
+    "30%": 1.2184,
+    "60%": 1.1097,
+    "90%": 1.0623
+   }
+  }
+ ],
+ "summary": [
+  {
+   "peak_lr": 0.0001,
+   "n": 2,
+   "seeds": [
+    100,
+    101
+   ],
+   "mean_final_val": 1.0814,
+   "sd_final_val": 0.0015,
+   "min_final_val": 1.0803,
+   "max_final_val": 1.0825,
+   "n_diverged": 0,
+   "mean_train_loss_smoothed50_at": {
+    "30%": 1.1928,
+    "60%": 1.1169,
+    "90%": 1.0755
+   }
+  },
+  {
+   "peak_lr": 0.0003,
+   "n": 2,
+   "seeds": [
+    100,
+    101
+   ],
+   "mean_final_val": 1.0329,
+   "sd_final_val": 0.0023,
+   "min_final_val": 1.0312,
+   "max_final_val": 1.0345,
+   "n_diverged": 0,
+   "mean_train_loss_smoothed50_at": {
+    "30%": 1.1698,
+    "60%": 1.0898,
+    "90%": 1.028
+   }
+  },
+  {
+   "peak_lr": 0.001,
+   "n": 2,
+   "seeds": [
+    100,
+    101
+   ],
+   "mean_final_val": 1.0301,
+   "sd_final_val": 0.003,
+   "min_final_val": 1.028,
+   "max_final_val": 1.0323,
+   "n_diverged": 0,
+   "mean_train_loss_smoothed50_at": {
+    "30%": 1.2169,
+    "60%": 1.1416,
+    "90%": 1.0286
+   }
+  }
+ ],
+ "seeds": [
+  100,
+  101
+ ],
+ "field_note": "FIELD NOTE (from these tuning runs): mean 50-step-smoothed training loss at 30%/60%/90% of the budget by peak LR: {\"0.0001\": {\"30%\": 1.1928, \"60%\": 1.1169, \"90%\": 1.0755}, \"0.0003\": {\"30%\": 1.1698, \"60%\": 1.0898, \"90%\": 1.028}, \"0.001\": {\"30%\": 1.2169, \"60%\": 1.1416, \"90%\": 1.0286}}; the lowest mean final validation loss was at peak LR 0.001.",
+ "note": "gpt2_code_cpt: tuning seeds [100, 101] only; final val_loss on the task's agent validation split; static WSD recipe (warmup 200, constant, linear decay over the last 40% to 0, wd 0.1, clip 1.0); never on evaluation seeds"
+}

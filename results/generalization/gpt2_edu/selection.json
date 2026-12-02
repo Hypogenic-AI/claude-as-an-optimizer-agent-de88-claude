@@ -1,0 +1,30 @@
+{
+ "task": "gpt2_edu",
+ "tuning_seeds": [
+  100,
+  101
+ ],
+ "wsd_val": {
+  "1.0e-3": [
+   3.53866,
+   3.53552
+  ],
+  "2.0e-3": [
+   3.50996,
+   3.5144
+  ],
+  "3.0e-3": [
+   3.55078,
+   3.55372
+  ]
+ },
+ "best_wsd_lr": 0.002,
+ "best_wsd_mean": 3.51218,
+ "best_at_grid_edge": false,
+ "cos_val": [
+  3.56109,
+  3.55683
+ ],
+ "cos_mean": 3.55896,
+ "best_static": "adamw_wsd_lr2.0e-3"
+}
